@@ -367,6 +367,35 @@ func (h *APIKeyHandler) Create(c *gin.Context) {
 	})
 }
 
+// AdminCreate mints an API key for an arbitrary user (service-to-service).
+// The platform's deployer flow calls this with its admin credential when the
+// deployer did not paste a key: one key per deployed agent, no session needed.
+// Body: { name, group_id?, expires_in_days? }.
+// POST /api/v1/admin/users/:id/api-keys
+func (h *APIKeyHandler) AdminCreate(c *gin.Context) {
+	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid user ID")
+		return
+	}
+	var req struct {
+		Name          string `json:"name" binding:"required"`
+		GroupID       *int64 `json:"group_id"`
+		ExpiresInDays *int   `json:"expires_in_days"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	svcReq := service.CreateAPIKeyRequest{Name: req.Name, GroupID: req.GroupID, ExpiresInDays: req.ExpiresInDays}
+	key, err := h.apiKeyService.Create(c.Request.Context(), userID, svcReq)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, dto.APIKeyFromService(key).Localized(c.GetHeader("Accept-Language")))
+}
+
 // Update handles updating an API key
 // PUT /api/v1/api-keys/:id
 func (h *APIKeyHandler) Update(c *gin.Context) {
