@@ -1074,6 +1074,23 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 }
 
 // Delete 删除API Key
+// DeleteByAdmin removes a key without the owner check. It exists for the
+// platform's service-side minting (auto-billing-key): a deploy that minted a
+// key and then failed must be able to clean it up, and rotation needs the same
+// door. Callers are the admin-authenticated surface only.
+func (s *APIKeyService) DeleteByAdmin(ctx context.Context, id int64) error {
+	key, _, err := s.apiKeyRepo.GetKeyAndOwnerID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("get api key: %w", err)
+	}
+	if err := s.apiKeyRepo.DeleteWithAudit(ctx, id); err != nil {
+		return fmt.Errorf("delete api key: %w", err)
+	}
+	s.InvalidateAuthCacheByKey(ctx, key)
+	s.lastUsedTouchL1.Delete(id)
+	return nil
+}
+
 func (s *APIKeyService) Delete(ctx context.Context, id int64, userID int64) error {
 	key, ownerID, err := s.apiKeyRepo.GetKeyAndOwnerID(ctx, id)
 	if err != nil {
