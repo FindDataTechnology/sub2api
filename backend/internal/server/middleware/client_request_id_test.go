@@ -66,3 +66,41 @@ func TestClientRequestIDPreservesExistingContextID(t *testing.T) {
 	require.Equal(t, "existing-client-request-id", w.Body.String())
 	require.Equal(t, "existing-client-request-id", w.Header().Get(clientRequestIDHeader))
 }
+
+func TestClientRequestIDHonorsInboundHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(ClientRequestID())
+	router.GET("/", func(c *gin.Context) {
+		value, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string)
+		c.String(http.StatusOK, value)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(clientRequestIDHeader, "task-card_abc-1")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "task-card_abc-1", w.Body.String(), "the caller's lineage must survive into the context")
+	require.Equal(t, "task-card_abc-1", w.Header().Get(clientRequestIDHeader))
+}
+
+func TestClientRequestIDFallsBackWhenInboundHeaderIsUnusable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(ClientRequestID())
+	router.GET("/", func(c *gin.Context) {
+		value, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string)
+		c.String(http.StatusOK, value)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(clientRequestIDHeader, strings.Repeat("x", maxPersistentRequestIDBytes+1))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "an unusable header must never deny service")
+	require.NotEqual(t, strings.Repeat("x", maxPersistentRequestIDBytes+1), w.Body.String())
+	require.NotEmpty(t, w.Body.String())
+}

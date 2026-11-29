@@ -36,6 +36,25 @@ func ClientRequestID() gin.HandlerFunc {
 			return
 		}
 
+		// Caller-supplied correlation id. A metered caller (the platform's agent
+		// runner) passes the task/turn lineage through this header so the usage
+		// row can be tied back to the exact turn that spent it — without it the
+		// only correlation left is the timestamp, which cannot separate one
+		// tenant's call from another's in the same second.
+		//
+		// Bounded by the same rule as every other persistent correlation id, and
+		// an unusable value falls back to a generated UUID rather than failing
+		// the request: a malformed correlation header must never deny service.
+		if inbound, ok := normalizeCorrelationID(c.GetHeader(clientRequestIDHeader)); ok {
+			c.Header(clientRequestIDHeader, inbound)
+			ctx := context.WithValue(c.Request.Context(), ctxkey.ClientRequestID, inbound)
+			requestLogger := logger.FromContext(ctx).With(zap.String("client_request_id", inbound))
+			ctx = logger.IntoContext(ctx, requestLogger)
+			c.Request = c.Request.WithContext(ctx)
+			c.Next()
+			return
+		}
+
 		id := uuid.New().String()
 		c.Header(clientRequestIDHeader, id)
 		ctx := context.WithValue(c.Request.Context(), ctxkey.ClientRequestID, id)
