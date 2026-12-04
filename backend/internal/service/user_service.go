@@ -65,9 +65,12 @@ var (
 
 // UserListFilters contains all filter options for listing users
 type UserListFilters struct {
-	Status    string // User status filter
-	Role      string // User role filter
-	Search    string // Search in email, username
+	Status string // User status filter
+	Role   string // User role filter
+	Search string // Search in email, username
+	// KeyHash is the exact sha256 of an API key; matches the key's owner.
+	// Kept separate from Search so the value is never re-hashed.
+	KeyHash   string
 	GroupName string // Filter by allowed group name (fuzzy match)
 	// APIKeyGroupID filters users who own at least one non-soft-deleted API key
 	// bound to this group (api_keys.group_id). 0 = no filter. Covers all three

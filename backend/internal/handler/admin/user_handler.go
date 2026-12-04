@@ -123,6 +123,8 @@ type BindUserAuthIdentityChannelRequest struct {
 //   - attr[{id}]: filter by custom attribute value, e.g. attr[1]=company
 //   - group_name: fuzzy filter by allowed group name
 //   - api_key_group_id: filter by the exact group bound to the user's API keys
+//   - X-Api-Key-Hash header: exact sha256 of an API key; matches the user who
+//     owns it. The raw key never goes in the URL (it would land in access logs).
 func (h *UserHandler) List(c *gin.Context) {
 	page, pageSize := response.ParsePagination(c)
 
@@ -134,9 +136,11 @@ func (h *UserHandler) List(c *gin.Context) {
 	}
 
 	filters := service.UserListFilters{
-		Status:     c.Query("status"),
-		Role:       c.Query("role"),
-		Search:     search,
+		Status: c.Query("status"),
+		Role:   c.Query("role"),
+		Search: search,
+		// 调用方密钥只以 sha256 进请求头；查询串里永不出现原始 key。
+		KeyHash:    strings.ToLower(strings.TrimSpace(c.GetHeader("X-Api-Key-Hash"))),
 		GroupName:  strings.TrimSpace(c.Query("group_name")),
 		Attributes: parseAttributeFilters(c),
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -20,6 +21,38 @@ type listUsersFilterStub struct {
 func (s *listUsersFilterStub) ListUsers(_ context.Context, _, _ int, filters service.UserListFilters, _, _ string) ([]service.User, int64, error) {
 	s.captured = filters
 	return []service.User{}, 0, nil
+}
+
+func TestAdminUserList_ParsesAPIKeyHashHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	cases := []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{"lowercase", hash, hash},
+		{"normalized", "  " + strings.ToUpper(hash) + "  ", hash},
+		{"missing", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &listUsersFilterStub{AdminService: newStubAdminService()}
+			r := gin.New()
+			h := NewUserHandler(stub, nil, nil, nil, nil, nil, nil)
+			r.GET("/admin/users", h.List)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest(http.MethodGet, "/admin/users", nil)
+			if tc.header != "" {
+				req.Header.Set("X-Api-Key-Hash", tc.header)
+			}
+			r.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, tc.want, stub.captured.KeyHash)
+		})
+	}
 }
 
 func TestAdminUserList_ParsesAPIKeyGroupID(t *testing.T) {

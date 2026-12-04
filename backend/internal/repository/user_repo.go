@@ -610,6 +610,10 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 			),
 		)
 	}
+	// 平台按调用方 key 反查归属：只传指纹（header），不再把原始 key 放查询串。
+	if filters.KeyHash != "" {
+		q = q.Where(dbuser.HasAPIKeysWith(apikey.KeyHashEQ(filters.KeyHash)))
+	}
 
 	if filters.GroupName != "" {
 		q = q.Where(dbuser.HasAllowedGroupsWith(
