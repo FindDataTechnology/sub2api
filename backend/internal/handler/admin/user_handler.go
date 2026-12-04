@@ -135,12 +135,19 @@ func (h *UserHandler) List(c *gin.Context) {
 		search = string(runes[:100])
 	}
 
+	// 调用方密钥只以 sha256 进请求头；查询串里永不出现原始 key。
+	keyHash := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Api-Key-Hash")))
+	// 指纹是精确过滤，不能与文本 search 做 AND（否则真正的属主会被 search 排除）。
+	// 旧版 facade 可能同时带上指纹 search：旧版上游会二次哈希它（无人命中，失败关闭）。
+	if keyHash != "" {
+		search = ""
+	}
+
 	filters := service.UserListFilters{
-		Status: c.Query("status"),
-		Role:   c.Query("role"),
-		Search: search,
-		// 调用方密钥只以 sha256 进请求头；查询串里永不出现原始 key。
-		KeyHash:    strings.ToLower(strings.TrimSpace(c.GetHeader("X-Api-Key-Hash"))),
+		Status:     c.Query("status"),
+		Role:       c.Query("role"),
+		Search:     search,
+		KeyHash:    keyHash,
 		GroupName:  strings.TrimSpace(c.Query("group_name")),
 		Attributes: parseAttributeFilters(c),
 	}

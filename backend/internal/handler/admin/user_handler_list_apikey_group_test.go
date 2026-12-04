@@ -27,13 +27,17 @@ func TestAdminUserList_ParsesAPIKeyHashHeader(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cases := []struct {
-		name   string
-		header string
-		want   string
+		name       string
+		header     string
+		query      string
+		want       string
+		wantSearch string
 	}{
-		{"lowercase", hash, hash},
-		{"normalized", "  " + strings.ToUpper(hash) + "  ", hash},
-		{"missing", "", ""},
+		{"lowercase", hash, "", hash, ""},
+		{"normalized", "  " + strings.ToUpper(hash) + "  ", "", hash, ""},
+		{"missing", "", "", "", ""},
+		// 精确指纹与文本搜索互斥：带 header 时 search 必须清空，否则属主被 AND 排除。
+		{"header overrides search", hash, "?search=sk-live", hash, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,7 +47,7 @@ func TestAdminUserList_ParsesAPIKeyHashHeader(t *testing.T) {
 			r.GET("/admin/users", h.List)
 
 			w := httptest.NewRecorder()
-			req, _ := http.NewRequest(http.MethodGet, "/admin/users", nil)
+			req, _ := http.NewRequest(http.MethodGet, "/admin/users"+tc.query, nil)
 			if tc.header != "" {
 				req.Header.Set("X-Api-Key-Hash", tc.header)
 			}
@@ -51,6 +55,7 @@ func TestAdminUserList_ParsesAPIKeyHashHeader(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Equal(t, tc.want, stub.captured.KeyHash)
+			require.Equal(t, tc.wantSearch, stub.captured.Search)
 		})
 	}
 }
