@@ -166,3 +166,6 @@ func readSSODeviceForm(t *testing.T, req *http.Request) url.Values {
 	require.NoError(t, err)
 	return values
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*ssoDeviceFakeClient) RecordAIMDResult(int64, int) {}

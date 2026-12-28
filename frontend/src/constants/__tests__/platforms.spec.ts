@@ -30,6 +30,7 @@ const concretePlatforms = [
   'typesafe',
   'command_code',
   'cline',
+  'ollama_cloud',
   'siliconflow',
   'serpapi',
   'openainext',
@@ -68,12 +69,12 @@ describe('platform catalog with a newly registered platform', () => {
     expect(compositePrecedencePlatformIds()).toEqual([
       'anthropic', 'gemini', 'openai', 'antigravity', 'grok',
       'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline',
-      'siliconflow', 'serpapi', 'openainext', 'doubao', 'tencent'
+      'ollama_cloud', 'siliconflow', 'serpapi', 'openainext', 'doubao', 'tencent'
     ])
     expect(CONCRETE_PLATFORM_OPTIONS.map((option) => option.label)).toEqual([
       'Anthropic', 'OpenAI', 'Gemini', 'Antigravity', 'Grok',
       'Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax', 'OpenCode', 'TypeSafe / Jev', 'Command Code', 'Cline',
-      'SiliconFlow', 'SerpAPI', 'OpenAI-Next', 'Doubao Voice (Volcengine)', 'Tencent Cloud Voice'
+      'Ollama Cloud', 'SiliconFlow', 'SerpAPI', 'OpenAI-Next', 'Doubao Voice (Volcengine)', 'Tencent Cloud Voice'
     ])
     expect(platformLabel('zhipu')).toBe('Zhipu GLM')
     expect(platformLabel('composite')).toBe('Composite')

@@ -338,7 +338,7 @@ func mergeAccountCredentialsInTx(
 	}
 
 	rows, err := exec.QueryContext(ctx, `
-		SELECT id, credentials_encrypted
+		SELECT id, platform, credentials_encrypted
 		FROM accounts
 		WHERE id = ANY($1) AND deleted_at IS NULL
 		FOR UPDATE`, pq.Array(ids))
@@ -346,14 +346,16 @@ func mergeAccountCredentialsInTx(
 		return fmt.Errorf("merge credentials: select: %w", err)
 	}
 	type mergedRow struct {
-		id   int64
-		cols CredentialCryptoColumns
+		id       int64
+		platform string
+		cols     CredentialCryptoColumns
 	}
 	batch := make([]mergedRow, 0, len(ids))
 	for rows.Next() {
 		var id int64
+		var platform string
 		var encrypted *string
-		if err := rows.Scan(&id, &encrypted); err != nil {
+		if err := rows.Scan(&id, &platform, &encrypted); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("merge credentials: scan: %w", err)
 		}
@@ -373,12 +375,39 @@ func mergeAccountCredentialsInTx(
 		for k, v := range delta {
 			base[k] = v
 		}
+		// 对齐上游 BulkUpdate 的 Ollama Cloud 兼容派生（旧实现走 SQL
+		// `credentials = COALESCE(credentials,'{}') || $n` 后追加 api_base_urls）：
+		// 当 delta 给非空 base_url 且未显式给 api_base_urls、旧行已有 object 形状的
+		// api_base_urls 时，同步生成三类协议基址。明文列已删，只能在解密后的 Go map 上做。
+		if platform == service.PlatformOllamaCloud {
+			if rawBase, hasBase := delta["base_url"].(string); hasBase && strings.TrimSpace(rawBase) != "" {
+				if _, hasAPIBaseURLs := delta["api_base_urls"]; !hasAPIBaseURLs {
+					if _, oldObject := base["api_base_urls"].(map[string]any); oldObject {
+						baseExpr := strings.TrimSpace(rawBase)
+						anthropicBaseExpr := baseExpr
+						if strings.HasSuffix(anthropicBaseExpr, "/v1/") {
+							anthropicBaseExpr = strings.TrimSuffix(anthropicBaseExpr, "/v1/")
+						} else if strings.HasSuffix(anthropicBaseExpr, "/v1") {
+							anthropicBaseExpr = strings.TrimSuffix(anthropicBaseExpr, "/v1")
+						}
+						if anthropicBaseExpr == "" {
+							anthropicBaseExpr = baseExpr
+						}
+						base["api_base_urls"] = map[string]any{
+							"chat_completions": baseExpr,
+							"responses":        baseExpr,
+							"anthropic":        anthropicBaseExpr,
+						}
+					}
+				}
+			}
+		}
 		cols, cerr := CredentialCryptoColumnsFor(base, cryptor)
 		if cerr != nil {
 			_ = rows.Close()
 			return fmt.Errorf("merge credentials: account %d: derive: %w", id, cerr)
 		}
-		batch = append(batch, mergedRow{id: id, cols: cols})
+		batch = append(batch, mergedRow{id: id, platform: platform, cols: cols})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()

@@ -42,7 +42,7 @@ func (r *laneAccountRepoStub) Delete(_ context.Context, id int64) error {
 
 func newLaneAccountServiceForTest() (*service.AccountService, *laneAccountRepoStub) {
 	repo := &laneAccountRepoStub{accounts: map[int64]*service.Account{}}
-	return service.NewAccountService(repo, nil), repo
+	return service.NewAccountService(repo, nil, nil), repo
 }
 
 func TestLaneUpstreamAccountCRUD(t *testing.T) {

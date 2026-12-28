@@ -132,3 +132,6 @@ func TestAnthropicMessagesURL_RespectsURLAllowlist(t *testing.T) {
 	require.ErrorContains(t, testSvc.testClaudeAccountConnection(c, account, "claude-haiku-4-5"), "host is not allowed")
 	require.Nil(t, upstream.lastReq)
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*cloudflareMessagesTestUpstream) RecordAIMDResult(int64, int) {}

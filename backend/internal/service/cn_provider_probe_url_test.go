@@ -202,3 +202,6 @@ func TestCNProviderBalanceService_OfficialHostPassesValidation(t *testing.T) {
 }
 
 func (u *recordingHTTPUpstream) RecordAIMDResult(accountID int64, statusCode int) {}
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*kimiQuotaTestUpstream) RecordAIMDResult(int64, int) {}

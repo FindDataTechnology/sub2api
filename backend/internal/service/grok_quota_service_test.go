@@ -1319,3 +1319,9 @@ func TestShouldAutoPauseGrokAccountByQuota(t *testing.T) {
 		})
 	}
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*grokHybridUpstream) RecordAIMDResult(int64, int) {}
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*grokQuotaSequenceUpstream) RecordAIMDResult(int64, int) {}

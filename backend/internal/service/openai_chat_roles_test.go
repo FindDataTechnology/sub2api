@@ -216,3 +216,6 @@ func TestNormalizeStrictChatDeveloperRoles_MalformedBodyDoesNotLeak(t *testing.T
 		require.NotContains(t, err.Error(), "secret")
 	}
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*chatRoleContractUpstream) RecordAIMDResult(int64, int) {}

@@ -527,3 +527,6 @@ func TestReserveFixedCharge(t *testing.T) {
 		require.NoError(t, reserve(svc, nil, nil, nil, 1000))
 	})
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*geminiCachedContentCtxProbeUpstream) RecordAIMDResult(int64, int) {}

@@ -35,6 +35,8 @@ const (
 	// IngressRejectKeyNotEffective：key 未到 effective_at。身份有效、时间未到，
 	// 与"key 无效"（401）语义不同，故单列一个原因便于归因。
 	IngressRejectKeyNotEffective IngressRejectReason = "key_not_yet_effective"
+	// IngressRejectConflictingRequestFields：请求体同名字段重复声明（GHSA-p3r4-jcm3-2hph）。
+	IngressRejectConflictingRequestFields IngressRejectReason = "conflicting_request_fields"
 )
 
 const ingressRejectReasonContextKey = "ingress_reject_reason"

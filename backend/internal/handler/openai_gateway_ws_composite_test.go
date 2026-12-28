@@ -157,3 +157,6 @@ func TestOpenAIResponsesWebSocket_CompositeSessionModelSwitchRequiresReconnect(t
 		secondTurnCloseExpected: true, closeReason: "model switch requires reconnect",
 	})
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (*compositeWSHTTPUpstream) RecordAIMDResult(int64, int) {}

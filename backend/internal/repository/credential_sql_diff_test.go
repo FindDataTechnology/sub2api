@@ -58,7 +58,7 @@ CREATE TABLE accounts (
 // 只有**列引用**被冻结成字面量（那正是本迁移要动的东西）；
 // 平台白名单与 base_url 正则仍引用生产常量（它们不是本迁移的对象，
 // 让基准跟着它们走是对的）。
-const ollamaCloudUsageEligibleLegacySQL = `
+var ollamaCloudUsageEligibleLegacySQL = `
 	platform IN (` + ollamaCloudUsagePlatformsSQL + `)
 	AND type = 'apikey'
 	AND ` + ollamaCloudBaseURLMatchSQLPrefix + `credentials ->> 'base_url'` + ollamaCloudBaseURLMatchSQLSuffix + `
@@ -71,7 +71,7 @@ func ollamaEligibleCurrentSQL() string { return ollamaCloudUsageEligibleSQL }
 
 // 新谓词：与旧谓词逐条对位，只把取值来源换掉。
 // OpenCode 的冻结快照，理由同上。
-const opencodeGoUsageEligibleLegacySQL = `
+var opencodeGoUsageEligibleLegacySQL = `
 	(
 		(platform = 'opencode_go'
 			AND COALESCE(btrim(credentials ->> 'account_mode') <> 'zen', true))

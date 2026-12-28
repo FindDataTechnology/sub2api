@@ -105,3 +105,6 @@ func TestOpenAIImagesInsufficientBalanceDetectionRejectsUnstructuredAndEchoedTex
 	require.False(t, isOpenAIImagesInsufficientBalance([]byte(`{"request":{"errorKey":"insufficient_balance"}}`)))
 	require.False(t, isOpenAIImagesInsufficientBalance([]byte(`{"message":"the prompt mentioned insufficient credit balance yesterday"}`)))
 }
+
+// RecordAIMDResult: HTTPUpstream 新增的 AIMD 喂点（merge-upstream-v0-2-33）。
+func (openAIImagesBalanceUpstream) RecordAIMDResult(int64, int) {}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -185,6 +186,29 @@ func TestAccountRepository_SetGrokOAuthErrorIfCredentialsUnchanged_AppliedWrites
 	require.Contains(t, normalized, "SELECT $7, updated.id, NULL, NULL FROM updated")
 }
 
+func TestAccountRepository_SetOpenAIOAuthErrorIfCredentialsUnchanged(t *testing.T) {
+	for _, affected := range []int64{0, 1} {
+		exec := &recordingSQLExecutor{result: rowsAffectedResult(affected)}
+		repo := newAccountRepositoryWithSQL(nil, exec, nil)
+		proxyID := int64(17)
+		applied, err := repo.SetOpenAIOAuthErrorIfCredentialsUnchanged(context.Background(), 42,
+			map[string]any{"access_token": "observed"}, &proxyID, "revoked")
+		require.NoError(t, err)
+		require.Equal(t, affected == 1, applied)
+		require.Len(t, exec.execQueries, 1)
+		sql := normalizeSQLWhitespace(exec.execQueries[0])
+		require.Contains(t, sql, "schedulable = FALSE")
+		require.Contains(t, sql, "a.status = $6")
+		require.Contains(t, sql, "a.credentials_hash = $9")
+		require.Contains(t, sql, "a.proxy_id IS NOT DISTINCT FROM $7")
+		require.Contains(t, sql, "INSERT INTO scheduler_outbox")
+		require.Contains(t, sql, "FROM updated")
+		require.Equal(t, []any{service.StatusError, "revoked", int64(42), service.PlatformOpenAI,
+			service.AccountTypeOAuth, service.StatusActive, &proxyID,
+			service.SchedulerOutboxEventAccountChanged, credentialHashOfRawJSON(`{"access_token":"observed"}`)}, exec.execArgs[0])
+	}
+}
+
 func TestAccountRepository_SetGrokOAuthRefreshErrorIfCredentialsUnchanged_UsesAttemptCredentialsAndProxy(t *testing.T) {
 	exec := &recordingSQLExecutor{result: rowsAffectedResult(0)}
 	repo := newAccountRepositoryWithSQL(nil, exec, nil)
@@ -319,6 +343,85 @@ func TestAccountRepository_UpdateGrokOAuthCredentialsIfUnchanged_RefusesWithoutE
 	require.False(t, applied)
 	require.Contains(t, err.Error(), "no encryptor configured")
 	require.Empty(t, exec.execQueries, "拒绝必须发生在任何 SQL 之前")
+}
+
+func TestAccountRepository_UpdateOpenAIOAuthCredentialsIfUnchanged_UsesExactAttemptStateAndAtomicOutbox(t *testing.T) {
+	exec := &recordingSQLExecutor{result: rowsAffectedResult(1)}
+	repo := newAccountRepositoryWithSQLCrypto(nil, exec, nil, credentialTestEncryptor(t))
+	proxyID := int64(29)
+
+	applied, err := repo.UpdateOpenAIOAuthCredentialsIfUnchanged(
+		context.Background(),
+		42,
+		map[string]any{"refresh_token": "attempted", "_token_version": int64(9)},
+		&proxyID,
+		map[string]any{"refresh_token": "rotated", "_token_version": int64(10)},
+	)
+
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Len(t, exec.execQueries, 1, "credential update and outbox insertion must share one SQL statement")
+	normalized := normalizeSQLWhitespace(exec.execQueries[0])
+	require.Contains(t, normalized, "WITH updated AS ( UPDATE accounts AS a SET credentials_meta = $5::jsonb")
+	require.Contains(t, normalized, "credentials_encrypted = $6")
+	require.Contains(t, normalized, "credentials_hash = $7")
+	require.Contains(t, normalized, "credentials_api_key_hash = $8")
+	require.Contains(t, normalized, "a.deleted_at IS NULL")
+	require.Contains(t, normalized, "a.platform = $2")
+	require.Contains(t, normalized, "a.type = $3")
+	require.Contains(t, normalized, "a.credentials_hash = $4::varchar")
+	require.Contains(t, normalized, "a.proxy_id IS NOT DISTINCT FROM $9::bigint")
+	require.Contains(t, normalized, "($2 <> 'openai' OR a.parent_account_id IS NULL)")
+	require.Contains(t, normalized, "RETURNING a.id ) INSERT INTO scheduler_outbox")
+	require.Contains(t, normalized, "SELECT $10, updated.id, NULL, NULL FROM updated")
+	require.Len(t, exec.execArgs[0], 10)
+	require.Equal(t, int64(42), exec.execArgs[0][0])
+	require.Equal(t, service.PlatformOpenAI, exec.execArgs[0][1])
+	require.Equal(t, service.AccountTypeOAuth, exec.execArgs[0][2])
+	expectedHash := credentialHashHex(map[string]any{"refresh_token": "attempted", "_token_version": int64(9)})
+	require.Equal(t, expectedHash, exec.execArgs[0][3])
+	arg4, ok := exec.execArgs[0][4].([]byte)
+	require.True(t, ok, "credentials_meta 参数应为规范化 JSON")
+	require.JSONEq(t, `{"has_refresh_token":true}`, string(arg4))
+	require.NotNil(t, exec.execArgs[0][5], "必须写入密文")
+	gotHash, ok := exec.execArgs[0][6].(*string)
+	require.True(t, ok)
+	require.Equal(t, credentialHashHex(map[string]any{"refresh_token": "rotated", "_token_version": int64(10)}), *gotHash)
+	require.Equal(t, &proxyID, exec.execArgs[0][8])
+	require.Equal(t, service.SchedulerOutboxEventAccountChanged, exec.execArgs[0][9])
+}
+
+func TestAccountRepository_UpdateOpenAIOAuthCredentialsIfUnchanged_NoMatchDoesNotApply(t *testing.T) {
+	exec := &recordingSQLExecutor{result: rowsAffectedResult(0)}
+	repo := newAccountRepositoryWithSQLCrypto(nil, exec, nil, credentialTestEncryptor(t))
+
+	applied, err := repo.UpdateOpenAIOAuthCredentialsIfUnchanged(
+		context.Background(), 42, map[string]any{"refresh_token": "attempted"}, nil,
+		map[string]any{"refresh_token": "rotated"},
+	)
+
+	require.NoError(t, err)
+	require.False(t, applied)
+	require.Len(t, exec.execQueries, 1)
+	require.Nil(t, exec.execArgs[0][8], "a nil proxy must match only a database NULL proxy")
+	require.Contains(t, normalizeSQLWhitespace(exec.execQueries[0]), "SELECT $10, updated.id, NULL, NULL FROM updated",
+		"a CAS miss must not insert an independent invalidation event")
+}
+
+func TestAccountRepository_UpdateOpenAIOAuthCredentialsIfUnchanged_OutboxFailureDoesNotReportSuccess(t *testing.T) {
+	outboxErr := errors.New("scheduler outbox insert failed")
+	exec := &recordingSQLExecutor{err: outboxErr}
+	repo := newAccountRepositoryWithSQLCrypto(nil, exec, nil, credentialTestEncryptor(t))
+
+	applied, err := repo.UpdateOpenAIOAuthCredentialsIfUnchanged(
+		context.Background(), 42, map[string]any{"refresh_token": "attempted"}, nil,
+		map[string]any{"refresh_token": "rotated"},
+	)
+
+	require.ErrorIs(t, err, outboxErr)
+	require.False(t, applied)
+	require.Len(t, exec.execQueries, 1)
+	require.Contains(t, normalizeSQLWhitespace(exec.execQueries[0]), "INSERT INTO scheduler_outbox")
 }
 
 func TestAccountRepository_ListOAuthRefreshCandidatePage_SQLFilter(t *testing.T) {
@@ -482,8 +585,8 @@ func emptyCredentialQueryRows(t *testing.T) func(ctx context.Context, query stri
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	mock.ExpectQuery("SELECT id, credentials").
-		WillReturnRows(sqlmock.NewRows([]string{"id", "credentials"}))
+	mock.ExpectQuery("SELECT id, platform, credentials_encrypted").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "platform", "credentials_encrypted"}))
 	return func(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 		return db.QueryContext(ctx, query, args...)
 	}

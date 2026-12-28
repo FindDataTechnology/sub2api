@@ -69,6 +69,8 @@ var platformList = []PlatformSpec{
 	{ID: PlatformTypeSafe, DisplayName: "TypeSafe / Jev", Gateway: PlatformGatewayAnthropic, LiteLLMProvider: "typesafe"},
 	{ID: PlatformCommandCode, DisplayName: "Command Code", Gateway: PlatformGatewayOpenAI},
 	{ID: PlatformCline, DisplayName: "Cline", Gateway: PlatformGatewayOpenAI},
+	// Ollama Cloud 定价目录没有 ollama 条目，LiteLLMProvider 留空（不支持从定价目录同步模型）。
+	{ID: PlatformOllamaCloud, DisplayName: "Ollama Cloud", Gateway: PlatformGatewayOpenAI},
 	// 词元车道上游平台（ADR-0024，tasks 2.4）：仅车道消费（Gateway=lane）。
 	// 登记后进入「所有平台」类列表（账号管理面下拉即达=复用既有账号管理形态）；
 	// 也会出现在分组平台下拉——误建 chat 分组会走默认网关失败，属可恢复误配

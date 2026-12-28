@@ -29,7 +29,10 @@ import (
 // 「容量四字段 ∪ 隐私门 ∪ Ultrafast 门」，故在双方之上再升一版（v28 已被上游占用）。
 // 不升的后果同 v25/v27 两例：线上存量 v28 快照按旧形状反序列化，
 // force_openai_ultrafast 与容量四字段各自读零值——Ultrafast 门静默失效、并发上限静默失效。
-const apiKeyAuthSnapshotVersion = 29
+// v30: merge-upstream-v0-2-33 —— 上游 v29 新增 group image_price_8k（APIKeyAuthSnapshot
+// 投影含 image_price_8k），fork v29 已含容量四字段/隐私门/Ultrafast 门/rerank 价。
+// 合并体形状为两字段并集，按惯例在双方之上再升一版，防线上 v29 快照漏读 image_price_8k。
+const apiKeyAuthSnapshotVersion = 30
 
 type apiKeyAuthCacheConfig struct {
 	l1Size        int
@@ -419,6 +422,7 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			ImagePrice1K:                    apiKey.Group.ImagePrice1K,
 			ImagePrice2K:                    apiKey.Group.ImagePrice2K,
 			ImagePrice4K:                    apiKey.Group.ImagePrice4K,
+			ImagePrice8K:                    apiKey.Group.ImagePrice8K,
 			VideoRateIndependent:            apiKey.Group.VideoRateIndependent,
 			VideoRateMultiplier:             apiKey.Group.VideoRateMultiplier,
 			VideoPrice480P:                  apiKey.Group.VideoPrice480P,
@@ -532,6 +536,7 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			ImagePrice1K:                    snapshot.Group.ImagePrice1K,
 			ImagePrice2K:                    snapshot.Group.ImagePrice2K,
 			ImagePrice4K:                    snapshot.Group.ImagePrice4K,
+			ImagePrice8K:                    snapshot.Group.ImagePrice8K,
 			VideoRateIndependent:            snapshot.Group.VideoRateIndependent,
 			VideoRateMultiplier:             snapshot.Group.VideoRateMultiplier,
 			VideoPrice480P:                  snapshot.Group.VideoPrice480P,

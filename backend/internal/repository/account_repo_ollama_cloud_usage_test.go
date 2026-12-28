@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +123,9 @@ func TestSaveAndDeleteOllamaCloudUsageSessionKeepCiphertextOutOfSQL(t *testing.T
 	mock.ExpectExec(`(?s)UPDATE accounts.*ollama_cloud_usage_session.*ollama_cloud_usage_auto_refresh.*ollama_cloud_usage_snapshot`).
 		WithArgs(`{"ollama_cloud_usage_auto_refresh":true,"ollama_cloud_usage_session":"cipher:wos-session=browser-cookie-secret"}`, credentialAPIKeyHashHex("key"), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, account.ID, nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 	require.NoError(t, repo.SaveOllamaCloudUsageSession(context.Background(), account, replacement, true))
 
@@ -130,6 +135,9 @@ func TestSaveAndDeleteOllamaCloudUsageSessionKeepCiphertextOutOfSQL(t *testing.T
 	mock.ExpectExec(`(?s)UPDATE accounts.*ollama_cloud_usage_session.*ollama_cloud_usage_auto_refresh.*ollama_cloud_usage_snapshot`).
 		WithArgs(`{}`, credentialAPIKeyHashHex("key"), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, account.ID, nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 	require.NoError(t, repo.DeleteOllamaCloudUsageSession(context.Background(), account))
 
@@ -181,7 +189,7 @@ func TestListOllamaCloudUsageGroupAccountsUsesOneStrictBatchQuery(t *testing.T) 
 	// 2.2b：按 api_key 找账号改走指纹列（空 api_key 不再匹配，收窄已由差分钉住）
 	require.NotContains(t, query, "credentials ->> 'api_key'")
 	require.Contains(t, query, "credentials_api_key_hash = ANY($1)")
-	require.Contains(t, query, "platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax')")
+	require.Contains(t, query, "platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax', 'ollama_cloud')")
 	// 2.2：api_key 的"存在且为字符串"改由指纹列表达。
 	// 语义收窄（空串 api_key 不再算合格）已由 credential_sql_diff_test.go 的
 	// 真 PG 差分钉住；这里只保证确实换了列，且不许残留旧写法。
@@ -213,7 +221,7 @@ func TestListDueOllamaCloudUsageAccountsFiltersOrdersAndLimits(t *testing.T) {
 	for _, clause := range []string{
 		"deleted_at IS NULL",
 		"status = 'active'",
-		"platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax')",
+		"platform IN (" + ollamaCloudUsagePlatformsSQL + ")",
 		"type = 'apikey'",
 		ollamaCloudBaseURLMatchesSQL("credentials_meta ->> 'base_url'"),
 		"jsonb_typeof(extra -> 'ollama_cloud_usage_session') = 'string'",
@@ -263,7 +271,7 @@ func TestBulkUpdateOllamaIdentityCleanupIsValueConditional(t *testing.T) {
 	require.Contains(t, query, "NOT ("+ollamaCloudBaseURLMatchesSQL("credentials_meta ->> 'base_url'"))
 	require.Contains(t, query, ollamaCloudBaseURLMatchesSQL("$1::jsonb ->> 'base_url'"))
 	require.NotContains(t, query, "~*")
-	require.Contains(t, query, "platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax') AND type = 'apikey'")
+	require.Contains(t, query, "platform IN ("+ollamaCloudUsagePlatformsSQL+") AND type = 'apikey'")
 	require.Contains(t, query, "- 'ollama_cloud_usage_session' - 'ollama_cloud_usage_auto_refresh' - 'ollama_cloud_usage_snapshot'")
 	payload, ok := exec.execArgs[0][0].([]byte)
 	require.True(t, ok)
@@ -301,6 +309,9 @@ func TestDisableOllamaCloudUsageAutoRefreshUsesGroupIdentityCAS(t *testing.T) {
 	mock.ExpectExec(`(?s)UPDATE accounts.*ollama_cloud_usage_auto_refresh`).
 		WithArgs(`{"ollama_cloud_usage_auto_refresh":false,"ollama_cloud_usage_session":"cipher:wos-session=secret"}`, credentialAPIKeyHashHex("key"), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, account.ID, nil, nil, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
 	repo := newAccountRepositoryWithSQL(client, nil, nil)
 
@@ -335,7 +346,7 @@ func TestUpdateCredentialsCleanupBranchRequiresChangedCredentials(t *testing.T) 
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
-// SQL 平台白名单常量与 service 判定必须互为镜像：对每个已知平台，常量里的
+// SQL 平台白名单与 service 判定必须互为镜像：对每个已知平台，常量里的
 // 成员关系都要与 IsOllamaCloudUsageAccount（apikey + 官方 ollama.com）一致，
 // 防止两侧平台列表各自漂移。
 func TestOllamaCloudUsagePlatformWhitelistMatchesServicePredicate(t *testing.T) {
@@ -344,17 +355,111 @@ func TestOllamaCloudUsagePlatformWhitelistMatchesServicePredicate(t *testing.T) 
 	for _, match := range matches {
 		sqlPlatforms[match[1]] = struct{}{}
 	}
-	require.Len(t, sqlPlatforms, 6)
-	for _, platform := range []string{
-		service.PlatformOpenAI, service.PlatformAnthropic,
-		service.PlatformKimi, service.PlatformZhipu, service.PlatformDeepseek, service.PlatformMiniMax,
+	require.Len(t, sqlPlatforms, len(service.OllamaCloudUsagePlatforms))
+	for _, platform := range append(slices.Clone(service.OllamaCloudUsagePlatforms),
 		service.PlatformGemini, service.PlatformGrok, service.PlatformAntigravity,
 		service.PlatformComposite, "kiro",
-	} {
+	) {
 		account := ollamaCloudUsageRepositoryAccount()
 		account.Platform = platform
 		_, inSQL := sqlPlatforms[platform]
 		require.Equal(t, inSQL, service.IsOllamaCloudUsageAccount(account), platform)
+	}
+}
+
+func TestBulkUpdateOllamaBaseURLNullSafeAndSyncsAPIBaseURLs(t *testing.T) {
+	t.Run("null_base_url_uses_coalesce_null_safe_cleanup", func(t *testing.T) {
+		exec := &recordingSQLExecutor{result: rowsAffectedResult(1), queryRows: emptyCredentialQueryRows(t)}
+		repo := newAccountRepositoryWithSQLCrypto(nil, exec, nil, credentialTestEncryptor(t))
+		priority := 5
+
+		_, err := repo.BulkUpdate(context.Background(), []int64{17}, service.AccountBulkUpdate{
+			Priority:    &priority,
+			Credentials: map[string]any{"base_url": nil},
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, exec.execQueries)
+		query := normalizeSQLWhitespace(exec.execQueries[0])
+		require.Contains(t, query, "COALESCE(NOT ("+ollamaCloudBaseURLMatchesSQL("credentials_meta ->> 'base_url'"))
+		require.Contains(t, query, "), true)")
+	})
+
+	t.Run("non_empty_base_url_syncs_existing_ollama_cloud_api_base_urls_per_row", func(t *testing.T) {
+		cryptor := credentialTestEncryptor(t)
+		old17, err := cryptor.Encrypt(`{"api_key":"key-17","base_url":"https://ollama.com/v1","api_base_urls":{"chat_completions":"https://old.example/chat"}}`)
+		require.NoError(t, err)
+		old18, err := cryptor.Encrypt(`{"api_key":"key-18","base_url":"https://api.openai.com/v1"}`)
+		require.NoError(t, err)
+
+		readDB, readMock, err := sqlmock.New()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = readDB.Close() })
+		readMock.ExpectQuery("SELECT id, platform, credentials_encrypted").
+			WillReturnRows(sqlmock.NewRows([]string{"id", "platform", "credentials_encrypted"}).
+				AddRow(int64(17), service.PlatformOllamaCloud, old17).
+				AddRow(int64(18), service.PlatformOpenAI, old18))
+
+		exec := &recordingSQLExecutor{
+			result: rowsAffectedResult(1),
+			queryRows: func(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+				return readDB.QueryContext(ctx, query, args...)
+			},
+		}
+		repo := newAccountRepositoryWithSQLCrypto(nil, exec, nil, cryptor)
+
+		_, err = repo.BulkUpdate(context.Background(), []int64{17, 18}, service.AccountBulkUpdate{
+			Credentials: map[string]any{"base_url": "https://relay.example.com/v1"},
+		})
+		require.NoError(t, err)
+		require.NoError(t, readMock.ExpectationsWereMet())
+
+		merged := make(map[int64]map[string]any)
+		for i, q := range exec.execQueries {
+			if !strings.Contains(q, "SET credentials_meta") {
+				continue
+			}
+			id, ok := exec.execArgs[i][0].(int64)
+			require.True(t, ok)
+			enc, ok := exec.execArgs[i][2].(string)
+			require.True(t, ok)
+			plain, err := cryptor.Decrypt(enc)
+			require.NoError(t, err)
+			var creds map[string]any
+			require.NoError(t, json.Unmarshal([]byte(plain), &creds))
+			merged[id] = creds
+		}
+		require.Len(t, merged, 2)
+
+		require.Equal(t, "key-17", merged[17]["api_key"])
+		require.Equal(t, "https://relay.example.com/v1", merged[17]["base_url"])
+		apiBaseURLs, ok := merged[17]["api_base_urls"].(map[string]any)
+		require.True(t, ok, "ollama_cloud 旧行已有 object 形状 api_base_urls 时必须派生同步")
+		require.Equal(t, "https://relay.example.com/v1", apiBaseURLs["chat_completions"])
+		require.Equal(t, "https://relay.example.com/v1", apiBaseURLs["responses"])
+		require.Equal(t, "https://relay.example.com", apiBaseURLs["anthropic"])
+
+		require.Equal(t, "key-18", merged[18]["api_key"])
+		require.Equal(t, "https://relay.example.com/v1", merged[18]["base_url"])
+		_, hasAPIBaseURLs := merged[18]["api_base_urls"]
+		require.False(t, hasAPIBaseURLs, "非 ollama_cloud 行不派生 api_base_urls")
+	})
+}
+
+// TestOllamaCloudUsagePlatformsMirror 锁定 SQL 平台白名单由 service 权威列表
+// （OllamaCloudUsagePlatforms，含 ollama_cloud 本体）派生这一事实：字面量可
+// 完整解析、成员一致、eligible 拼接结果包含全部平台项。若有人把派生改回手工
+// 字面量并漏掉/多写平台，本测试立即红。
+func TestOllamaCloudUsagePlatformsMirror(t *testing.T) {
+	matches := regexp.MustCompile(`'([^']+)'`).FindAllStringSubmatch(ollamaCloudUsagePlatformsSQL, -1)
+	sqlPlatforms := make([]string, 0, len(matches))
+	for _, match := range matches {
+		sqlPlatforms = append(sqlPlatforms, match[1])
+	}
+	require.Len(t, matches, len(service.OllamaCloudUsagePlatforms), "SQL 字面量解析出的平台项数量必须与权威列表一致")
+	require.ElementsMatch(t, service.OllamaCloudUsagePlatforms, sqlPlatforms)
+	require.Contains(t, sqlPlatforms, service.PlatformOllamaCloud)
+	for _, platform := range service.OllamaCloudUsagePlatforms {
+		require.Contains(t, ollamaCloudUsageEligibleSQL, "'"+platform+"'")
 	}
 }
 
@@ -394,10 +499,30 @@ func TestUpdateCredentialsPlainCNAPIKeyAccountCleanupStaysSemanticallyEquivalent
 	require.NoError(t, err)
 	query := normalizeSQLWhitespace(capturedSQL)
 	require.Contains(t, query,
-		"platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax') AND type = 'apikey' AND credentials_hash IS DISTINCT FROM $4")
+		"platform IN ('openai', 'anthropic', 'kimi', 'zhipu', 'deepseek', 'minimax', 'ollama_cloud') AND type = 'apikey' AND credentials_hash IS DISTINCT FROM $4")
 	require.Contains(t, query,
 		"THEN COALESCE(extra, '{}'::jsonb) - 'upstream_billing_probe' - 'ollama_cloud_usage_session' - 'ollama_cloud_usage_auto_refresh' - 'ollama_cloud_usage_snapshot'")
 	require.NotContains(t, query, "- 'upstream_billing_probe_enabled'")
 	require.NotContains(t, query, "- 'upstream_billing_rate_sync_enabled'")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestUpdateOllamaCloudUsageRollsBackWhenOutboxFails(t *testing.T) {
+	client, mock := newOllamaCloudUsageRepositoryTestClient(t)
+	account := ollamaCloudUsageRepositoryAccount()
+	mock.ExpectBegin()
+	expectOllamaCloudUsageGroupLock(mock, account, true, `"cipher:wos-session=secret"`, `true`, `null`)
+	mock.ExpectExec(`(?s)UPDATE accounts.*ollama_cloud_usage_auto_refresh`).
+		WithArgs(`{"ollama_cloud_usage_auto_refresh":false,"ollama_cloud_usage_session":"cipher:wos-session=secret"}`, credentialAPIKeyHashHex("key"), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO scheduler_outbox")).
+		WithArgs(service.SchedulerOutboxEventAccountChanged, account.ID, nil, nil, sqlmock.AnyArg()).
+		WillReturnError(context.DeadlineExceeded)
+	mock.ExpectRollback()
+	repo := newAccountRepositoryWithSQL(client, nil, nil)
+
+	err := repo.DisableOllamaCloudUsageAutoRefresh(context.Background(), account)
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
