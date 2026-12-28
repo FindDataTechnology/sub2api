@@ -67,7 +67,12 @@ func serveLane(c *gin.Context, lane string, app *Lanes) {
 		laneUnauthorized(c, lane)
 		return
 	}
-	if app.Meter != nil && app.Meter.billing != nil {
+	// TTS BYOK（用户自选火山引擎 Key）：不占平台余额/上游池，跳过平台计费准入与池空拒绝；
+	// 上游失败显式报错，不静默回退平台计费。
+	voiceBYOK := lane == LaneAudio &&
+		c.FullPath() == "/v1/audio/speech" &&
+		service.IsVoiceBYOKActive(c.Request.Context(), apiKeyUserID(apiKey))
+	if app.Meter != nil && app.Meter.billing != nil && !voiceBYOK {
 		if err := app.Meter.CheckEligibility(c, apiKey); err != nil {
 			laneBillingError(c, lane, err)
 			return
@@ -84,6 +89,13 @@ func serveLane(c *gin.Context, lane string, app *Lanes) {
 			accounts, err = app.Pool.Candidates(c.Request.Context(), LanePlatform(lane))
 		}
 		if err != nil || len(accounts) == 0 {
+			if voiceBYOK {
+				// 池空/查询失败不影响 BYOK 直连；有候选账号时仍传入作为 0 费用量行锚点。
+				if adapter := app.Adapter(lane); adapter != nil {
+					adapter.Serve(c, apiKey, accounts, app.Pool, app.Meter)
+					return
+				}
+			}
 			laneUpstreamUnavailable(c, lane)
 			return
 		}
@@ -92,5 +104,25 @@ func serveLane(c *gin.Context, lane string, app *Lanes) {
 			return
 		}
 	}
+	if voiceBYOK {
+		if adapter := app.Adapter(lane); adapter != nil {
+			adapter.Serve(c, apiKey, nil, app.Pool, app.Meter)
+			return
+		}
+	}
 	notImplemented(c, lane)
+}
+
+// apiKeyUserID 兼容两种装配：线上 apiKeyAuth 同时填 UserID/User，单测裸桩可能只填 User.ID。
+func apiKeyUserID(apiKey *service.APIKey) int64 {
+	if apiKey == nil {
+		return 0
+	}
+	if apiKey.UserID > 0 {
+		return apiKey.UserID
+	}
+	if apiKey.User != nil {
+		return apiKey.User.ID
+	}
+	return 0
 }

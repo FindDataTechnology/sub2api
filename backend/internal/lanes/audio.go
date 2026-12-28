@@ -68,16 +68,20 @@ func audioProtocolOf(account *service.Account) string {
 // 上游协议按账号分派（audio-lane-multi-upstream）：openai=既有 OpenAI 兼容
 // HTTP；doubao=豆包 openspeech；tencent=腾讯云云 API。对外形状不变。
 type AudioAdapter struct {
-	client  *http.Client
-	doubao  *doubaoAdapter
-	tencent *tencentAdapter
+	client      *http.Client
+	doubao      *doubaoAdapter
+	tencent     *tencentAdapter
+	volcClient  *http.Client
+	volcBaseURL string
 }
 
 func NewAudioAdapter() *AudioAdapter {
 	return &AudioAdapter{
-		client:  &http.Client{Timeout: 120 * time.Second},
-		doubao:  newDoubaoAdapter(),
-		tencent: newTencentAdapter(),
+		client:      &http.Client{Timeout: 120 * time.Second},
+		doubao:      newDoubaoAdapter(),
+		tencent:     newTencentAdapter(),
+		volcClient:  &http.Client{Timeout: 300 * time.Second},
+		volcBaseURL: volcSeedTTS3BaseURL,
 	}
 }
 
@@ -401,6 +405,16 @@ func (a *AudioAdapter) serveSpeech(c *gin.Context, apiKey *service.APIKey, accou
 		laneBadRequest(c, LaneAudio, "field `input` is required and must be a non-empty string")
 		return
 	}
+	// 用户级语音凭证来源：选 BYOK 时直连火山引擎 Seed-TTS 3.0（0 费、失败不静默回退平台）。
+	voiceCred, credErr := loadVoiceCredentialForAPIKey(c, apiKey)
+	if credErr != nil {
+		laneVoiceCredentialUnavailable(c)
+		return
+	}
+	if voiceCred != nil && voiceCred.Mode == service.VoiceCredentialModeBYOK {
+		a.serveSpeechBYOK(c, apiKey, voiceCred, meter, started, req, input, accounts)
+		return
+	}
 	voice, _ := req["voice"].(string)
 	if strings.TrimSpace(voice) == "" {
 		// 上游 voice 名与模型绑定；v1 未传时用硅基 CosyVoice 默认音色。
@@ -431,6 +445,11 @@ func (a *AudioAdapter) serveSpeech(c *gin.Context, apiKey *service.APIKey, accou
 	ttsSampleRate := 0 // 0 = 未指定，由各适配器按自身平台默认取值
 	if sr, ok := req["sample_rate"].(float64); ok && sr > 0 {
 		ttsSampleRate = int(sr)
+	}
+	if len(accounts) == 0 {
+		// 平台路径无候选账号（BYOK 路径已在上方独立返回，不依赖池）。
+		laneUpstreamUnavailable(c, LaneAudio)
+		return
 	}
 
 	serveWithFailover(c, LaneAudio, pool, accounts, func(account *service.Account) (bool, *upstreamFailure) {

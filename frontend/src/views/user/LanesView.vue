@@ -10,6 +10,78 @@
       </header>
 
       <section class="mb-8">
+        <div class="mb-3 flex items-center justify-between gap-3">
+          <h2 class="text-base font-semibold text-gray-900 dark:text-white">{{ t('lanes.voiceCredential.title') }}</h2>
+          <span v-if="voiceLoading" class="text-xs text-gray-500 dark:text-gray-400">{{ t('lanes.voiceCredential.loading') }}</span>
+        </div>
+        <p class="mb-4 text-sm leading-6 text-gray-600 dark:text-gray-300">{{ t('lanes.voiceCredential.subtitle') }}</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label
+            class="block cursor-pointer rounded-lg border px-4 py-3 transition"
+            :class="voiceMode === 'platform'
+              ? 'border-primary-500 bg-primary-50/60 dark:border-primary-400 dark:bg-primary-900/20'
+              : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-900'"
+          >
+            <div class="flex items-start gap-3">
+              <input v-model="voiceMode" type="radio" value="platform" class="mt-1 h-4 w-4 text-primary-600" />
+              <div>
+                <div class="text-sm font-medium text-gray-900 dark:text-white">{{ t('lanes.voiceCredential.platform.title') }}</div>
+                <p class="mt-1 text-xs leading-5 text-gray-600 dark:text-gray-300">{{ t('lanes.voiceCredential.platform.desc') }}</p>
+              </div>
+            </div>
+          </label>
+          <label
+            class="block cursor-pointer rounded-lg border px-4 py-3 transition"
+            :class="voiceMode === 'byok'
+              ? 'border-primary-500 bg-primary-50/60 dark:border-primary-400 dark:bg-primary-900/20'
+              : 'border-gray-200 bg-white hover:border-gray-300 dark:border-dark-700 dark:bg-dark-900'"
+          >
+            <div class="flex items-start gap-3">
+              <input v-model="voiceMode" type="radio" value="byok" class="mt-1 h-4 w-4 text-primary-600" />
+              <div>
+                <div class="text-sm font-medium text-gray-900 dark:text-white">{{ t('lanes.voiceCredential.byok.title') }}</div>
+                <p class="mt-1 text-xs leading-5 text-gray-600 dark:text-gray-300">{{ t('lanes.voiceCredential.byok.desc') }}</p>
+              </div>
+            </div>
+            <div v-if="voiceMode === 'byok'" class="mt-3 space-y-2" @click.stop>
+              <div v-if="voiceCredential.key_configured" class="text-xs text-gray-600 dark:text-gray-300">
+                {{ t('lanes.voiceCredential.byok.savedKey', { key: voiceCredential.key_masked || '****' }) }}
+              </div>
+              <input
+                v-model="voiceKeyInput"
+                type="password"
+                autocomplete="new-password"
+                class="block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-primary-500 focus:outline-none dark:border-dark-600 dark:bg-dark-800 dark:text-white"
+                :placeholder="t('lanes.voiceCredential.byok.placeholder')"
+              />
+              <p class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ t('lanes.voiceCredential.byok.hint') }}</p>
+            </div>
+          </label>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            :disabled="voiceSaving || voiceLoading"
+            class="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
+            @click="saveVoiceCredential"
+          >
+            {{ voiceSaving ? t('lanes.voiceCredential.saving') : t('lanes.voiceCredential.save') }}
+          </button>
+          <button
+            v-if="voiceCredential.key_configured"
+            type="button"
+            :disabled="voiceSaving"
+            class="rounded-md border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-dark-600 dark:text-gray-200 dark:hover:bg-dark-800"
+            @click="clearVoiceKey"
+          >
+            {{ t('lanes.voiceCredential.clearKey') }}
+          </button>
+          <span v-if="voiceSaved" class="text-sm text-green-600 dark:text-green-400">{{ voiceSaved }}</span>
+        </div>
+        <p v-if="voiceError" class="mt-2 text-sm text-red-600 dark:text-red-400">{{ voiceError }}</p>
+      </section>
+
+      <section class="mb-8">
         <h2 class="mb-3 text-base font-semibold text-gray-900 dark:text-white">{{ t('lanes.endpointsTitle') }}</h2>
         <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-700">
           <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-dark-700">
@@ -69,11 +141,98 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import {
+  deleteVoiceCredential,
+  getVoiceCredential,
+  updateVoiceCredential,
+  type VoiceCredential,
+} from '@/api/user'
 
 const { t } = useI18n()
+
+const voiceCredential = ref<VoiceCredential>({
+  mode: 'platform',
+  provider: 'volcengine',
+  key_configured: false,
+})
+const voiceMode = ref<'platform' | 'byok'>('platform')
+const voiceKeyInput = ref('')
+const voiceLoading = ref(false)
+const voiceSaving = ref(false)
+const voiceError = ref('')
+const voiceSaved = ref('')
+
+function voiceErrorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null) {
+    const message = (err as { message?: unknown }).message
+    if (typeof message === 'string' && message.trim()) {
+      return message
+    }
+  }
+  return ''
+}
+
+function applyVoiceCredential(data: VoiceCredential) {
+  voiceCredential.value = data
+  voiceMode.value = data.mode === 'byok' ? 'byok' : 'platform'
+}
+
+async function loadVoiceCredential() {
+  voiceLoading.value = true
+  voiceError.value = ''
+  try {
+    applyVoiceCredential(await getVoiceCredential())
+  } catch (err) {
+    voiceError.value = voiceErrorMessage(err) || t('lanes.voiceCredential.loadFailed')
+  } finally {
+    voiceLoading.value = false
+  }
+}
+
+async function saveVoiceCredential() {
+  voiceError.value = ''
+  voiceSaved.value = ''
+  const key = voiceKeyInput.value.trim()
+  if (voiceMode.value === 'byok' && !key && !voiceCredential.value.key_configured) {
+    voiceError.value = t('lanes.voiceCredential.keyRequired')
+    return
+  }
+  voiceSaving.value = true
+  try {
+    const payload = voiceMode.value === 'byok'
+      ? (key ? { mode: 'byok' as const, api_key: key } : { mode: 'byok' as const })
+      : { mode: 'platform' as const }
+    applyVoiceCredential(await updateVoiceCredential(payload))
+    voiceKeyInput.value = ''
+    voiceSaved.value = t('lanes.voiceCredential.saved')
+  } catch (err) {
+    voiceError.value = voiceErrorMessage(err) || t('lanes.voiceCredential.saveFailed')
+  } finally {
+    voiceSaving.value = false
+  }
+}
+
+async function clearVoiceKey() {
+  voiceError.value = ''
+  voiceSaved.value = ''
+  voiceSaving.value = true
+  try {
+    applyVoiceCredential(await deleteVoiceCredential())
+    voiceKeyInput.value = ''
+    voiceSaved.value = t('lanes.voiceCredential.cleared')
+  } catch (err) {
+    voiceError.value = voiceErrorMessage(err) || t('lanes.voiceCredential.saveFailed')
+  } finally {
+    voiceSaving.value = false
+  }
+}
+
+onMounted(() => {
+  void loadVoiceCredential()
+})
 
 const rows = [
   { laneKey: 'lanes.rows.rerank.lane', endpoint: 'POST /v1/rerank', protocolKey: 'lanes.rows.rerank.protocol', billingKey: 'lanes.rows.rerank.billing', shapeKey: 'lanes.shapes.rerank' },

@@ -746,6 +746,11 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 			return s.calculateOpenAIVideoCost(ctx, billingModel, apiKey, result, videoMultiplier), nil
 		}
 	}
+	if result != nil && result.AudioUsage != nil && strings.HasPrefix(result.UpstreamModel, "byok:") {
+		// 词元语音合成 BYOK 笔：用户自带火山引擎 Key 直连，平台零成本——计量保留归因
+		// （UpstreamModel=byok:<hash8>），费率恒 0，不产生平台计费（同 websearch BYOK）。
+		return &CostBreakdown{BillingMode: string(BillingModeToken)}, nil
+	}
 	if result != nil && result.AudioUsage != nil {
 		if resolved := s.resolveOpenAIChannelPricing(ctx, billingModel, apiKey); resolved != nil &&
 			(resolved.Mode == BillingModePerRequest) {

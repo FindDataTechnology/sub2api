@@ -74,6 +74,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 用户语音合成凭证存储（平台调度 / 火山引擎 BYOK）：与 SetLanesTaskStore 同惯例。
+	service.SetVoiceCredentialStore(service.NewSQLVoiceCredentialStore(db, secretEncryptor))
 	apiKeyRepository := repository.NewAPIKeyRepositoryCrypto(client, db, secretEncryptor)
 	userRPMCache := repository.NewUserRPMCache(redisClient)
 	userGroupRateRepository := repository.NewUserGroupRateRepository(db)

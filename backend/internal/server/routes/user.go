@@ -24,11 +24,16 @@ func RegisterUserRoutes(
 	authenticated.Use(panelRateLimiter.Global())
 	// 用户管理面变更类操作入审计（含 TOTP 启用/禁用、step-up 验证、密码修改等安全事件）
 	authenticated.Use(gin.HandlerFunc(auditLog))
+	voiceCredentialHandler := handler.NewVoiceCredentialHandler()
 	{
 		// 用户接口
 		user := authenticated.Group("/user")
 		{
 			user.GET("/profile", h.User.GetProfile)
+			// 语音合成凭证来源（火山引擎 BYOK / 萬星词元平台调度池）
+			user.GET("/voice-credential", voiceCredentialHandler.Get)
+			user.PUT("/voice-credential", voiceCredentialHandler.Update)
+			user.DELETE("/voice-credential", voiceCredentialHandler.Delete)
 			if h.MCPOAuth != nil {
 				user.GET("/mcp/config", h.MCPOAuth.ConnectionConfig)
 				user.GET("/mcp/grants", h.MCPOAuth.ListGrants)

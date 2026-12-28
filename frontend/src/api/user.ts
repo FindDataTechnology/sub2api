@@ -187,6 +187,46 @@ export async function transferAffiliateQuota(): Promise<AffiliateTransferRespons
 }
 
 /**
+ * 语音合成（TTS）凭证来源：
+ * - platform：萬星词元平台调度池（默认，按平台计量扣费）
+ * - byok：自带火山引擎 Seed-TTS 3.0 API Key（直连上游、0 费、不静默回退平台）
+ */
+export interface VoiceCredential {
+  mode: 'platform' | 'byok'
+  provider: string
+  key_configured: boolean
+  key_masked?: string
+  updated_at?: string | null
+}
+
+/**
+ * 获取当前用户的语音凭证来源配置。
+ */
+export async function getVoiceCredential(): Promise<VoiceCredential> {
+  const { data } = await apiClient.get<VoiceCredential>('/user/voice-credential')
+  return data
+}
+
+/**
+ * 更新当前用户的语音凭证来源配置。
+ */
+export async function updateVoiceCredential(payload: {
+  mode: 'platform' | 'byok'
+  api_key?: string
+}): Promise<VoiceCredential> {
+  const { data } = await apiClient.put<VoiceCredential>('/user/voice-credential', payload)
+  return data
+}
+
+/**
+ * 清除已保存的火山引擎 Key 并切回平台默认。
+ */
+export async function deleteVoiceCredential(): Promise<VoiceCredential> {
+  const { data } = await apiClient.delete<VoiceCredential>('/user/voice-credential')
+  return data
+}
+
+/**
  * 获取当前用户的平台限额 + 用量。
  */
 export async function getMyPlatformQuotas(): Promise<PlatformQuotasResponse> {
@@ -210,6 +250,9 @@ export const userAPI = {
   getAffiliateDetail,
   transferAffiliateQuota,
   getMyPlatformQuotas,
+  getVoiceCredential,
+  updateVoiceCredential,
+  deleteVoiceCredential,
 }
 
 export default userAPI
