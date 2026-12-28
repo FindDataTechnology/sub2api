@@ -246,7 +246,9 @@ func TestAudioLaneSpeechBYOKFailureDoesNotFallback(t *testing.T) {
 	t.Cleanup(platform.Close)
 
 	app := newBYOKTestApp(platform, nil)
-	app.adapters[LaneAudio].(*AudioAdapter).volcBaseURL = volc.URL
+	adapter, ok := app.adapters[LaneAudio].(*AudioAdapter)
+	require.True(t, ok)
+	adapter.volcBaseURL = volc.URL
 
 	w := serveAudio(t, app, "/v1/audio/speech", []byte(`{"input":"hello","response_format":"mp3"}`), "application/json")
 	require.Equal(t, http.StatusBadGateway, w.Code)
@@ -303,7 +305,9 @@ func TestAudioLaneSpeechBYOKWavWrapsPCM(t *testing.T) {
 	t.Cleanup(volc.Close)
 
 	app := &Lanes{adapters: map[string]LaneAdapter{LaneAudio: NewAudioAdapter()}}
-	app.adapters[LaneAudio].(*AudioAdapter).volcBaseURL = volc.URL
+	adapter, ok := app.adapters[LaneAudio].(*AudioAdapter)
+	require.True(t, ok)
+	adapter.volcBaseURL = volc.URL
 	w := serveAudio(t, app, "/v1/audio/speech", []byte(`{"input":"hello","response_format":"wav"}`), "application/json")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Equal(t, "pcm", gotFormat)
