@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 萬星词元 (sub2api fork) — FACET 本地部署 recipe (v0.1)
+# 萬星词元 (sub2api fork) — FACET 本地部署 recipe (v0.2)
 #
 # 目标：在一台已经装有 PostgreSQL / Redis / Go 的本机，用原生进程把词元跑起来，
 # 并生成 FACET 第七层「词元」可用的只读 admin key。它不依赖 Docker，也不另起
@@ -7,10 +7,13 @@
 #
 # 用法：
 #   deploy/facet-local.sh up [--build]   # 首次会创建 role/db、Redis、构建并启动、生成只读 key
+#   deploy/facet-local.sh install-service    # 安装 launchd 登录自启（RunAtLoad + 崩溃拉起）
+#   deploy/facet-local.sh uninstall-service  # 卸载 launchd 服务（保留数据与 Redis 状态）
 #   deploy/facet-local.sh status         # 探活 + 输出接入 FACET 所需的环境变量
 #   deploy/facet-local.sh logs [-f]      # 查看 server 日志
 #   deploy/facet-local.sh down           # 停止本 recipe 启动的 server 与 Redis（保留数据）
 #   deploy/facet-local.sh facet-env      # 打印可 source 的 FACET 接入环境变量
+#   deploy/facet-local.sh mcp-json       # 打印 FACET operator mcp.json 的只读 MCP 桥接条目
 #
 # 状态目录默认 ~/.facet/ciyuan-local（可用 CIYUAN_LOCAL_STATE_DIR 覆盖，权限 700）。
 # 端口默认 32080 / Redis 6390，可用 CIYUAN_LOCAL_PORT / CIYUAN_LOCAL_REDIS_PORT 覆盖。
@@ -25,6 +28,8 @@ RUN_DIR="$STATE_DIR/run"
 LOG_DIR="$STATE_DIR/logs"
 REDIS_DIR="$STATE_DIR/redis"
 BIN="${CIYUAN_LOCAL_BIN:-$STATE_DIR/bin/sub2api}"
+SERVICE_LABEL="cloud.finddata.ciyuan-local"
+SERVICE_PLIST="$HOME/Library/LaunchAgents/$SERVICE_LABEL.plist"
 
 PORT="${CIYUAN_LOCAL_PORT:-32080}"
 REDIS_PORT="${CIYUAN_LOCAL_REDIS_PORT:-6390}"
@@ -209,7 +214,7 @@ health_ok() {
 wait_health() {
   for _ in $(seq 1 90); do
     if health_ok; then return 0; fi
-    if ! server_pid_alive; then
+    if ! server_pid_alive && ! service_loaded; then
       tail -40 "$LOG_DIR/server.log" >&2 || true
       die "sub2api exited during startup (see $LOG_DIR/server.log)"
     fi
@@ -217,6 +222,49 @@ wait_health() {
   done
   tail -40 "$LOG_DIR/server.log" >&2 || true
   die "sub2api did not become healthy at $BASE_URL/health within 90s"
+}
+
+service_supported() { [ "$(uname -s)" = "Darwin" ] && command -v launchctl >/dev/null 2>&1; }
+
+service_loaded() {
+  service_supported || return 1
+  launchctl print "gui/$(id -u)/$SERVICE_LABEL" >/dev/null 2>&1
+}
+
+# Foreground entry used by both launchd and the nohup fallback. Writes its own
+# PID (after exec the PID is the sub2api server) so status/down stay identical
+# across launchd and manual launches.
+cmd_serve() {
+  init_env
+  ensure_state_dirs
+  ensure_postgres
+  ensure_redis
+  log "serving sub2api at $BASE_URL (DATA_DIR=$DATA_DIR)"
+  echo $$ >"$RUN_DIR/server.pid"
+  cd "$DATA_DIR"
+  exec env \
+    DATA_DIR="$DATA_DIR" \
+    AUTO_SETUP=true \
+    DATABASE_HOST="$DB_HOST" \
+    DATABASE_PORT="$DB_PORT" \
+    DATABASE_USER="$DB_USER" \
+    DATABASE_PASSWORD="$CIYUAN_LOCAL_DB_PASSWORD" \
+    DATABASE_DBNAME="$DB_NAME" \
+    DATABASE_SSLMODE=disable \
+    REDIS_HOST=127.0.0.1 \
+    REDIS_PORT="$REDIS_PORT" \
+    REDIS_PASSWORD="$CIYUAN_LOCAL_REDIS_PASSWORD" \
+    REDIS_DB=0 \
+    ADMIN_EMAIL="$CIYUAN_LOCAL_ADMIN_EMAIL" \
+    ADMIN_PASSWORD="$CIYUAN_LOCAL_ADMIN_PASSWORD" \
+    JWT_SECRET="$CIYUAN_LOCAL_JWT_SECRET" \
+    JWT_EXPIRE_HOUR=24 \
+    SERVER_HOST=127.0.0.1 \
+    SERVER_PORT="$PORT" \
+    SERVER_MODE=release \
+    TZ=Asia/Shanghai \
+    SUB2API_NO_SUPERVISOR=1 \
+    "$BIN"
 }
 
 start_server() {
@@ -228,33 +276,7 @@ start_server() {
     die "$BASE_URL/health is already answering but $RUN_DIR/server.pid is not ours; stop the other process first"
   fi
   log "starting sub2api at $BASE_URL (DATA_DIR=$DATA_DIR)"
-  (
-    cd "$DATA_DIR"
-    nohup env \
-      DATA_DIR="$DATA_DIR" \
-      AUTO_SETUP=true \
-      DATABASE_HOST="$DB_HOST" \
-      DATABASE_PORT="$DB_PORT" \
-      DATABASE_USER="$DB_USER" \
-      DATABASE_PASSWORD="$CIYUAN_LOCAL_DB_PASSWORD" \
-      DATABASE_DBNAME="$DB_NAME" \
-      DATABASE_SSLMODE=disable \
-      REDIS_HOST=127.0.0.1 \
-      REDIS_PORT="$REDIS_PORT" \
-      REDIS_PASSWORD="$CIYUAN_LOCAL_REDIS_PASSWORD" \
-      REDIS_DB=0 \
-      ADMIN_EMAIL="$CIYUAN_LOCAL_ADMIN_EMAIL" \
-      ADMIN_PASSWORD="$CIYUAN_LOCAL_ADMIN_PASSWORD" \
-      JWT_SECRET="$CIYUAN_LOCAL_JWT_SECRET" \
-      JWT_EXPIRE_HOUR=24 \
-      SERVER_HOST=127.0.0.1 \
-      SERVER_PORT="$PORT" \
-      SERVER_MODE=release \
-      TZ=Asia/Shanghai \
-      SUB2API_NO_SUPERVISOR=1 \
-      "$BIN" >>"$LOG_DIR/server.log" 2>&1 &
-    echo $! >"$RUN_DIR/server.pid"
-  )
+  nohup "$BASH_SOURCE" _serve >>"$LOG_DIR/server.log" 2>&1 &
   wait_health
   log "sub2api is healthy at $BASE_URL"
 }
@@ -300,14 +322,47 @@ print_facet_env() {
   fi
 }
 
+print_mcp_json() {
+  # Stable operator mcp.json entry (no plaintext secret: envRefs pull the
+  # read-only credential from the broker's own environment at patch-write time).
+  cat <<'JSON'
+{
+  "mcpServers": {
+    "ciyuan-admin": {
+      "command": "node",
+      "args": ["server/ciyuan-mcp.js"],
+      "envRefs": ["SUB2API_BASE_URL", "SUB2API_ADMIN_KEY"],
+      "envRefsOptional": ["FACET_CIYUAN_URL"]
+    }
+  }
+}
+JSON
+}
+
 cmd_up() {
   local build_flag="${1:-}"
   init_env
   ensure_state_dirs
   ensure_postgres
-  ensure_redis
   build_binary "$build_flag"
-  start_server
+  if service_supported && [ -f "$SERVICE_PLIST" ]; then
+    if service_loaded; then
+      if [ "$build_flag" = "--build" ] || [ "$build_flag" = "1" ] || ! health_ok; then
+        log "restarting launchd service $SERVICE_LABEL"
+        launchctl kickstart -k "gui/$(id -u)/$SERVICE_LABEL"
+      else
+        log "launchd service already running ($SERVICE_LABEL)"
+      fi
+    else
+      log "loading launchd service $SERVICE_LABEL"
+      launchctl bootstrap "gui/$(id -u)" "$SERVICE_PLIST"
+    fi
+    wait_health
+    log "sub2api is healthy at $BASE_URL (launchd $SERVICE_LABEL)"
+  else
+    ensure_redis
+    start_server
+  fi
   mint_readonly_admin_key
   log "ready. To wire FACET:"
   print_facet_env
@@ -322,6 +377,10 @@ cmd_status() {
   printf 'state_dir=%s\n' "$STATE_DIR"
   printf 'server=%s (%s) pid=%s\n' "$BASE_URL" "$server_state" "$(cat "$RUN_DIR/server.pid" 2>/dev/null || echo '-')"
   printf 'redis=127.0.0.1:%s (%s)\n' "$REDIS_PORT" "$redis_state"
+  local service_state="absent"
+  if [ -f "$SERVICE_PLIST" ]; then service_state="installed"; fi
+  if service_loaded; then service_state="loaded"; fi
+  printf 'service=%s (%s)\n' "$SERVICE_LABEL" "$service_state"
   printf 'postgres=%s:%s/%s (role %s)\n' "$DB_HOST" "$DB_PORT" "$DB_NAME" "$DB_USER"
   if [ "$server_state" = "ok" ]; then
     printf 'health='; curl -fsS -m 3 "$BASE_URL/health" || true; printf '\n'
@@ -335,6 +394,10 @@ cmd_status() {
 
 cmd_down() {
   load_env || true
+  if service_loaded; then
+    launchctl bootout "gui/$(id -u)/$SERVICE_LABEL" 2>/dev/null || true
+    log "unloaded launchd service $SERVICE_LABEL"
+  fi
   if server_pid_alive; then
     local pid
     pid="$(cat "$RUN_DIR/server.pid")"
@@ -356,6 +419,74 @@ cmd_down() {
   fi
 }
 
+write_service_plist() {
+  mkdir -p "$HOME/Library/LaunchAgents"
+  python3 - "$SERVICE_PLIST" "$ROOT/deploy/facet-local.sh" "$STATE_DIR" "$LOG_DIR" <<'PYGEN'
+import os, plistlib, sys
+plist_path, script_path, state_dir, log_dir = sys.argv[1:5]
+doc = {
+    "Label": "cloud.finddata.ciyuan-local",
+    "ProgramArguments": ["/bin/bash", script_path, "_serve"],
+    "RunAtLoad": True,
+    "KeepAlive": {"SuccessfulExit": False},
+    "ThrottleInterval": 5,
+    "ProcessType": "Background",
+    "EnvironmentVariables": {
+        "PATH": "/opt/homebrew/bin:/opt/homebrew/opt/postgresql@17/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": os.environ.get("HOME", ""),
+        "CIYUAN_LOCAL_STATE_DIR": state_dir,
+    },
+    "StandardOutPath": os.path.join(log_dir, "service.out.log"),
+    "StandardErrorPath": os.path.join(log_dir, "service.err.log"),
+}
+with open(plist_path, "wb") as f:
+    plistlib.dump(doc, f)
+PYGEN
+  chmod 644 "$SERVICE_PLIST"
+}
+
+cmd_install_service() {
+  service_supported || die "install-service is only supported on macOS (launchd)"
+  init_env
+  ensure_state_dirs
+  ensure_postgres
+  build_binary
+  if server_pid_alive && ! service_loaded; then
+    local pid
+    pid="$(cat "$RUN_DIR/server.pid" 2>/dev/null || true)"
+    if [ -n "$pid" ]; then
+      kill "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+      done
+      if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
+      log "stopped manually started sub2api (pid $pid) before installing launchd service"
+    fi
+    rm -f "$RUN_DIR/server.pid"
+  fi
+  write_service_plist
+  if service_loaded; then
+    launchctl bootout "gui/$(id -u)/$SERVICE_LABEL" 2>/dev/null || true
+    sleep 1
+  fi
+  launchctl bootstrap "gui/$(id -u)" "$SERVICE_PLIST"
+  wait_health
+  log "installed and loaded launchd service $SERVICE_LABEL ($SERVICE_PLIST)"
+}
+
+cmd_uninstall_service() {
+  if service_supported; then
+    if service_loaded; then
+      launchctl bootout "gui/$(id -u)/$SERVICE_LABEL" 2>/dev/null || true
+      log "unloaded launchd service $SERVICE_LABEL"
+    fi
+    rm -f "$SERVICE_PLIST"
+  fi
+  cmd_down
+  log "uninstalled launchd service $SERVICE_LABEL (data and state kept)"
+}
+
 cmd_logs() {
   ensure_state_dirs
   if [ "${1:-}" = "-f" ]; then
@@ -367,10 +498,14 @@ cmd_logs() {
 
 case "${1:-}" in
   up) shift; cmd_up "${1:-}" ;;
+  install-service) cmd_install_service ;;
+  uninstall-service) cmd_uninstall_service ;;
   status) cmd_status ;;
   down) cmd_down ;;
   logs) shift; cmd_logs "${1:-}" ;;
   facet-env) load_env || true; print_facet_env ;;
+  mcp-json) print_mcp_json ;;
+  _serve) cmd_serve ;;
   *)
     sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit 2

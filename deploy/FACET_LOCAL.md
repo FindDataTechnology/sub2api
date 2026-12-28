@@ -1,11 +1,12 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.1)
+# 萬星词元 · FACET 本地部署 recipe (v0.2)
 
-`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板）只读观测。
+`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接）。
 
-它遵循两条约束：
+它遵循三条约束：
 
 - **不另起 PostgreSQL 实例**：复用本机共享 PostgreSQL，使用逻辑隔离的 role `ciyuan` + database `ciyuan_local`。
 - **只生成只读管理凭据**：脚本登录本地管理员、确认部署合规承诺后，创建一个仅含 `dashboard.read` / `groups.read` / `ops.read` 全站只读权限与全分组/全类型 `accounts.read` 资源规则的 scoped admin key；不含写权限与 `full_access`。
+- **写面仍归词元工作台**：FACET 只读投影 + FACET 侧只读 MCP 桥接（`server/ciyuan-mcp.js`，4 个只读工具），不代理写操作。
 
 ## 用法
 
@@ -16,13 +17,20 @@ deploy/facet-local.sh up
 # 只改代码后重建二进制并重启
 deploy/facet-local.sh up --build
 
-# 查看状态（含 health）与是否已有只读 key
+# 安装/卸载 macOS launchd 登录自启（RunAtLoad + 崩溃拉起；plist: cloud.finddata.ciyuan-local）
+deploy/facet-local.sh install-service
+deploy/facet-local.sh uninstall-service
+
+# 查看状态（server/redis/service/health/只读 key）
 deploy/facet-local.sh status
 
 # 接入 FACET（输出可 source 的环境变量；含 key，注意私下使用）
 deploy/facet-local.sh facet-env
 
-# 日志 / 停止（保留数据）
+# 打印 FACET operator mcp.json 的只读 MCP 桥接条目（不含明文 key，使用 envRefs）
+deploy/facet-local.sh mcp-json
+
+# 日志 / 停止（保留数据与已安装的 launchd plist）
 deploy/facet-local.sh logs -f
 deploy/facet-local.sh down
 ```
@@ -36,10 +44,11 @@ deploy/facet-local.sh down
 | 本地 Redis | `127.0.0.1:6390`（`CIYUAN_LOCAL_REDIS_PORT`，带随机密码） |
 | 共享 PostgreSQL | `127.0.0.1:5432`，role `ciyuan`，db `ciyuan_local` |
 | 二进制 | `~/.facet/ciyuan-local/bin/sub2api` |
+| launchd service | `cloud.finddata.ciyuan-local`（`~/Library/LaunchAgents/`） |
 
 ## 接入 FACET
 
-`up` 成功后会打印三/四个环境变量；把 `facet-env` 输出交给 FACET broker 的进程环境（本地 canonical 写入 `cloud.finddata.facet-broker.plist` 的 `EnvironmentVariables` 后重载对应 LaunchAgent）：
+`up` 成功后会打印环境变量；把 `facet-env` 输出交给 FACET broker 的进程环境（本地 canonical 写入 `cloud.finddata.facet-broker.plist` 的 `EnvironmentVariables` 后重载对应 LaunchAgent）：
 
 ```bash
 export FACET_CIYUAN_URL=http://127.0.0.1:32080
@@ -50,8 +59,21 @@ export SUB2API_ADMIN_KEY=...   # 由 facet-local.sh 生成并保存在 ~/.facet/
 
 `SUB2API_ADMIN_KEY` 只被 `fd-payments/src/gateway-admin.js`（credential boundary）解析，不在 FACET 库层或 pack manifest 中保存。
 
-## 边界（v0.1）
+### 只读 MCP 桥接（v0.2）
 
-- 只读观测：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
-- 词元自带 MCP 在 v0.1 不启用（不设 `MCP_PUBLIC_URL`），FACET 快照会如实给出 `ciyuan_mcp_binding_absent` 缺口。
-- `down` 只停进程和 Redis，不删除数据库与状态目录；清理请手动操作 `~/.facet/ciyuan-local` 及逻辑库（避免误删共享 PG）。
+FACET 自带 stdio MCP 桥接 `server/ciyuan-mcp.js`（同样走 gateway-admin credential boundary，不直接读 env），暴露 4 个只读工具：
+
+- `ciyuan_get_dashboard`
+- `ciyuan_get_ops_overview`
+- `ciyuan_list_groups`
+- `ciyuan_list_accounts`
+
+在 FACET broker 的稳定 operator 配置（例如 `~/.facet/mcp.json`，通过 `MCP_CONFIG_PATH` 指向）里加入 `deploy/facet-local.sh mcp-json` 的输出，并确保 broker 进程环境有 `SUB2API_BASE_URL`、`SUB2API_ADMIN_KEY`（`envRefs` 负责把这两个名字显式转发给 MCP 子进程，`mcp.json` 本身不含明文 key）。`packs/ciyuan/manifest.json` 的 `mcpServers[ciyuan-admin]` 声明了同一组 `allowTools`。
+
+> 不直接用 sub2api 内置 `/api/v1/mcp` 的原因：它只认 OAuth access token，TTL 约 10 分钟且 refresh token 轮换，静态 `mcp.json` 无法自刷新；FACET 侧只读桥接用现有只读 admin key，长期稳定且不扩大权限面。
+
+## 边界（v0.2）
+
+- 只读观测 + 只读 MCP 桥接：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
+- 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json`，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
+- `down` 只停进程和 Redis（若已装 launchd 则先 bootout service），不删除数据库、状态目录或 plist；清理请用 `uninstall-service` 或手动操作 `~/.facet/ciyuan-local` 及逻辑库（避免误删共享 PG）。
