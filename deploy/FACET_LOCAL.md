@@ -1,6 +1,6 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.6)
+# 萬星词元 · FACET 本地部署 recipe (v0.7)
 
-`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接）。
+`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor）。
 
 它遵循三条约束：
 
@@ -104,7 +104,7 @@ v0.5 起 FACET 的 `/api/infra/ciyuan/summary`（与 `#/infra` 词元层、`pack
 - **operator stdio**：读取 FACET broker 环境 `MCP_CONFIG_PATH`（未设时回退当前目录 `mcp.json`）中是否存在 `ciyuan-admin` 条目；状态为 `mounted` / `absent` / `disabled` / `invalid` / `unreadable`。
 - **fd-mcp-gateway**：读取 `FD_GATEWAY_URL`（如 `http://127.0.0.1:7391`）的 `/api/servers`，检查 `ciyuan-admin` 是否已注册且启用；状态为 `registered` / `absent` / `disabled` / `unconfigured` / `unreachable`。未配置 `FD_GATEWAY_URL` 只表示该通道未观测，不影响词元健康与只读管理面。
 - `details.mcpChannels.anyLive` 为 false 且已安装 pack 声明了 `ciyuan-admin` 绑定时，会产生缺口 `ciyuan_mcp_channel_absent`：此时会话不会出现 `ciyuan_*` 工具，技能与看板不得声称通道可用。
-- 对应来源行：`mcp_operator`、`mcp_gateway`；`packs/ciyuan` 从 v0.5 起版本化（当前 `0.6.0`），看板展示声明绑定 + 两条通道状态 + 本地部署 recipe，并保留 Pack Workbench 的实时运行态面板与刷新/打开按钮。
+- 对应来源行：`mcp_operator`、`mcp_gateway`；`packs/ciyuan` 从 v0.5 起版本化（当前 `0.7.0`），看板展示声明绑定 + 两条通道状态 + 本地部署 recipe + 统一自检，并保留 Pack Workbench 的实时运行态面板与刷新/打开按钮。
 
 ### 本地部署 recipe 自检（v0.6）
 
@@ -115,9 +115,25 @@ v0.6 起 `/api/infra/ciyuan/summary` 的 `details.localRecipe` 只读汇总本�
 - 检测到但存在问题时产生缺口：`ciyuan_local_env_permissive`（`.env` 权限不是 600）、`ciyuan_local_binary_missing`（缺少二进制）、`ciyuan_local_service_not_loaded`（plist 已安装但 launchd 未加载）。
 - `packs/ciyuan` 升级到 v0.6.0：新增 `ciyuan-local-deploy` 技能（本地部署与自检 runbook），看板新增「本地部署 recipe」卡片；`ciyuan-admin` 只读 MCP 桥接新增第 5 个工具 `ciyuan_get_runtime_status`（服务健康 + 本地 recipe 元信息；即使只读管理凭据暂时不可用也可读健康与元信息）。
 
-## 边界（v0.6）
+### 统一只读自检 doctor（v0.7）
 
-- 只读观测 + 本地 recipe 元信息自检 + 只读 MCP 桥接（5 个工具，operator stdio + `fd-mcp-gateway` 双通道）：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
-- 本地 recipe 自检只读元信息，不读 `.env` 内容，不在 FACET 页面或 MCP 中执行启动/停止/部署动作；实际部署与重启仍通过本仓 `deploy/facet-local.sh`。
+v0.7 把散落的观测项收敛成一份同源自检结果，避免看板、CLI、Agent 各说各话：
+
+- **FACET 快照**：`/api/infra/ciyuan/summary` 的 `details.doctor` = `{ status, checkedAt, summary, checks[{ id, label, status, detail, fix }] }`，固定 6 项：`health`（健康探针）、`admin_read`（管理只读面）、`mcp_binding`（只读 MCP 绑定声明）、`mcp_channel`（operator/gateway 双通道）、`local_recipe`（本地部署 recipe）、`gaps`（缺口汇总）。整体 `status` 取 `ok / warn / fail`；每项取 `pass / warn / fail / skip`。
+- **CLI**（在 FACET 仓库运行，只读、不读 `.env` 内容、不输出密钥）：
+
+```bash
+node scripts/ciyuan-doctor.mjs                 # 人类可读摘要；TUI 之外的退出码：0=通过/提示，1=存在失败项，2=读取错误
+node scripts/ciyuan-doctor.mjs --json          # 机器可读 JSON（在快照结果上追加 pack_manifest 检查）
+node scripts/ciyuan-doctor.mjs --facet-url http://127.0.0.1:3155 --timeout 8000
+```
+
+- CLI 额外核对本仓 `packs/ciyuan/manifest.json` 的版本、两个技能、5 个只读工具声明与内嵌看板版本标记；若已安装 pack 的快照绑定缺少 manifest 中的工具，会给 `warn` 提示刷新内置 Pack。
+- `packs/ciyuan` 升级到 v0.7.0：看板顶部新增「统一自检」卡片与自检徽标，逐项展示状态/详情/修复提示；`ciyuan-admin` 与 `ciyuan-local-deploy` 技能同步指向 `details.doctor` 与 CLI；`ciyuan-local-deploy` 的步骤 0 改为先跑 doctor。
+
+## 边界（v0.7）
+
+- 只读观测 + 本地 recipe 元信息自检 + 统一只读自检 doctor + 只读 MCP 桥接（5 个工具，operator stdio + `fd-mcp-gateway` 双通道）：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
+- doctor 与 CLI 只读元信息，不读 `.env` 内容，不执行启动/停止/部署动作；`fix` 只给命令建议，绝不自动落地。实际部署与重启仍通过本仓 `deploy/facet-local.sh`。
 - 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json` 或网关注册，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
 - `down` 只停进程和 Redis（若已装 launchd 则先 bootout service），不删除数据库、状态目录或 plist；清理请用 `uninstall-service` 或手动操作 `~/.facet/ciyuan-local` 及逻辑库（避免误删共享 PG）。
