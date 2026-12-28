@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.2)
+# 萬星词元 · FACET 本地部署 recipe (v0.4)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接）。
 
@@ -72,8 +72,28 @@ FACET 自带 stdio MCP 桥接 `server/ciyuan-mcp.js`（同样走 gateway-admin c
 
 > 不直接用 sub2api 内置 `/api/v1/mcp` 的原因：它只认 OAuth access token，TTL 约 10 分钟且 refresh token 轮换，静态 `mcp.json` 无法自刷新；FACET 侧只读桥接用现有只读 admin key，长期稳定且不扩大权限面。
 
-## 边界（v0.2）
+### fd-mcp-gateway 通道（v0.4）
 
-- 只读观测 + 只读 MCP 桥接：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
-- 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json`，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
+除了 operator `mcp.json` 的 stdio 挂载，还可以把同一只读桥接注册进 `fd-mcp-gateway`，让网关的 `/mcp/ciyuan-admin` 和 FACET 的 MCP 目录源 `gateway` 也能看到它（在 FACET 仓库执行）：
+
+```bash
+node scripts/ciyuan-gateway-register.mjs
+# 网关 CLI 不在同仓上级目录时：--gateway-cli /path/to/fd-mcp-gateway/src/cli.mjs
+
+# 校验网关目录与 4 个只读工具
+curl -sS http://127.0.0.1:7391/api/servers | python3 -m json.tool
+curl -sS -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  http://127.0.0.1:7391/mcp/ciyuan-admin | python3 -m json.tool
+
+# 注销
+node scripts/ciyuan-gateway-register.mjs --unregister
+```
+
+注册的是 stdio 入口 `server/ciyuan-mcp-local.sh`（启动时只从 `~/.facet/ciyuan-local/.env` 读取 `SUB2API_BASE_URL` / `SUB2API_ADMIN_KEY` / `FACET_CIYUAN_URL` 三个键再 exec `server/ciyuan-mcp.js`），所以网关数据库的 `server.env` 不保存明文 key，命令行里也不会出现 key。网关进程与 `fd-mcp-gateway` CLI 需要使用同一套 `FD_GATEWAY_PG_URL` / `PG*` 连接配置。
+
+## 边界（v0.4）
+
+- 只读观测 + 只读 MCP 桥接（operator stdio + `fd-mcp-gateway` 双通道）：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
+- 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json` 或网关注册，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
 - `down` 只停进程和 Redis（若已装 launchd 则先 bootout service），不删除数据库、状态目录或 plist；清理请用 `uninstall-service` 或手动操作 `~/.facet/ciyuan-local` 及逻辑库（避免误删共享 PG）。
