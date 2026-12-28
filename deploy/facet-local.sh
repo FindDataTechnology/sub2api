@@ -332,7 +332,7 @@ print_mcp_json() {
       "command": "node",
       "args": ["server/ciyuan-mcp.js"],
       "envRefs": ["SUB2API_BASE_URL", "SUB2API_ADMIN_KEY"],
-      "envRefsOptional": ["FACET_CIYUAN_URL"]
+      "envRefsOptional": ["FACET_CIYUAN_URL", "FACET_BROKER_URL"]
     }
   }
 }
