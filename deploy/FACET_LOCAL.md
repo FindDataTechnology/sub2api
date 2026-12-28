@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.10)
+# 萬星词元 · FACET 本地部署 recipe (v0.11)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor + 本地端口探针 + MCP 自检工具 `ciyuan_get_doctor`）。
 
@@ -7,6 +7,21 @@
 - **不另起 PostgreSQL 实例**：复用本机共享 PostgreSQL，使用逻辑隔离的 role `ciyuan` + database `ciyuan_local`。
 - **只生成只读管理凭据**：脚本登录本地管理员、确认部署合规承诺后，创建一个仅含 `dashboard.read` / `groups.read` / `ops.read` 全站只读权限与全分组/全类型 `accounts.read` 资源规则的 scoped admin key；不含写权限与 `full_access`。
 - **写面仍归词元工作台**：FACET 只读投影 + FACET 侧只读 MCP 桥接（`server/ciyuan-mcp.js`，6 个只读工具），不代理写操作。
+
+## 一键直接部署（v0.11，推荐）
+
+FACET 用户不需要手工克隆本仓库或逐条执行下面的 recipe 命令。在 FACET 仓库（或 `~/.facet/runtime/current`）运行：
+
+```bash
+node scripts/ciyuan-local-deploy.mjs           # 预检→必要时 brew 补依赖→取得公开 sub2api 仓→install-service/up→写 MCP 与 broker 环境→验证健康与 doctor
+node scripts/ciyuan-local-deploy.mjs --check   # 只预检，不部署
+node scripts/ciyuan-local-deploy.mjs --build   # 重建并重启
+node scripts/ciyuan-local-deploy.mjs --json    # 机器可读输出
+```
+
+它面向没有本地 sub2api 仓库的用户：优先使用 `--repo` / `CIYUAN_SUBD2API_REPO` / 同级 `../sub2api`，都没有时自动从公开仓 `https://github.com/FindDataTechnology/sub2api.git` 克隆（无 git 回退 codeload tarball）到 `~/.facet/ciyuan-local/src`。macOS 缺 `psql` / `redis-server` / `go` 时默认尝试 Homebrew 补装并启动 `postgresql@17`（`--no-install-deps` 可关闭）；部署成功后自动写 `~/.facet/mcp.json` 的 `ciyuan-admin` 条目、`~/.facet/ciyuan-local/facet-env.sh`，以及 macOS `cloud.finddata.facet-broker.plist` 的环境并重启 broker。脚本不输出密钥，日志中的 `SUB2API_ADMIN_KEY=...` 会打码。
+
+非 macOS launchd 的 FACET 部署方式仍可用下方手工 recipe 与 `facet-env` / `mcp-json` 接入。
 
 ## 用法
 
