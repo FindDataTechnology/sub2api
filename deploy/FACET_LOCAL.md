@@ -1,6 +1,6 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.8)
+# 萬星词元 · FACET 本地部署 recipe (v0.9)
 
-`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor）。
+`deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor + 本地端口探针）。
 
 它遵循三条约束：
 
@@ -104,7 +104,7 @@ v0.5 起 FACET 的 `/api/infra/ciyuan/summary`（与 `#/infra` 词元层、`pack
 - **operator stdio**：读取 FACET broker 环境 `MCP_CONFIG_PATH`（未设时回退当前目录 `mcp.json`）中是否存在 `ciyuan-admin` 条目；状态为 `mounted` / `absent` / `disabled` / `invalid` / `unreadable`。
 - **fd-mcp-gateway**：读取 `FD_GATEWAY_URL`（如 `http://127.0.0.1:7391`）的 `/api/servers`，检查 `ciyuan-admin` 是否已注册且启用；状态为 `registered` / `absent` / `disabled` / `unconfigured` / `unreachable`。未配置 `FD_GATEWAY_URL` 只表示该通道未观测，不影响词元健康与只读管理面。
 - `details.mcpChannels.anyLive` 为 false 且已安装 pack 声明了 `ciyuan-admin` 绑定时，会产生缺口 `ciyuan_mcp_channel_absent`：此时会话不会出现 `ciyuan_*` 工具，技能与看板不得声称通道可用。
-- 对应来源行：`mcp_operator`、`mcp_gateway`；`packs/ciyuan` 从 v0.5 起版本化（当前 `0.8.0`），看板展示声明绑定 + 两条通道状态 + 本地部署 recipe + 统一自检，并保留 Pack Workbench 的实时运行态面板与刷新/打开按钮。
+- 对应来源行：`mcp_operator`、`mcp_gateway`；`packs/ciyuan` 从 v0.5 起版本化（当前 `0.9.0`），看板展示声明绑定 + 两条通道状态 + 本地部署 recipe + 统一自检 + 本地端口探针，并保留 Pack Workbench 的实时运行态面板与刷新/打开按钮。
 
 ### 本地部署 recipe 自检（v0.6）
 
@@ -137,12 +137,26 @@ v0.8 把 doctor 从「看板里的一卡片」升级为稳定的只读接口，�
 
 - **专用只读面**：`GET /api/infra/ciyuan/doctor` 返回 `{ ok, generatedAt, layerStatus, doctor, endpoints, gaps, readonly }`；`GET /api/infra/ciyuan/doctor?format=markdown` 或 `GET /api/infra/ciyuan/doctor.md` 返回 Markdown 报告（检查表 + 修复计划），适合贴群、进工单、给 Agent 直接读。与 summary 同一份 `buildCiyuanLayer`，不另造口径，支持无凭据 CORS（pack 看板沙箱可用）。
 - **端点一致性检查**：doctor 新增第 7 项 `endpoint_consistency`，核对 `FACET_CIYUAN_URL`（FACET 快照/健康探针）、`SUB2API_BASE_URL`（MCP 管理读面，credential boundary）与本地 recipe 的 `baseUrl` 是否指向同一词元实例；`localhost` 与 `127.0.0.1` 视为等价。不一致只给 `warn`（跨实例部署可能是故意的），`fix` 提示对齐配置；`details.endpoints` 同时暴露四个只读端点元信息（不含任何密钥）。
-- **修复计划**：`details.doctor.actions = [{ id, label, fix }]` 汇总所有 `warn/fail` 修复项，看板在检查项下方展示编号修复计划；`details.doctor.checks` 现在固定 7 项（CLI 另追加 `pack_manifest`，共 8 项）。
+- **修复计划**：`details.doctor.actions = [{ id, label, fix }]` 汇总所有 `warn/fail` 修复项，看板在检查项下方展示编号修复计划；`details.doctor.checks` 在 v0.8 为 7 项，v0.9 增至 8 项（CLI 另追加 `pack_manifest`，共 9 项）。
 - `packs/ciyuan` 升级到 v0.8.0：看板新增修复计划区块、端点行与自检直连面说明；两个技能同步 `GET /api/infra/ciyuan/doctor` 用法与端点一致性判读。
 
-## 边界（v0.8）
+### 本地端口探针与 recipe baseUrl 修正（v0.9）
+
+v0.9 修复了一个盲点并补上本地实例的真实监听探测：
+
+- **修正 `localRecipe.baseUrl`**：v0.8 及之前 `inspectLocalRecipe` 会把 broker 的 `FACET_CIYUAN_URL` 当作本地 recipe 的 `baseUrl`，导致 `endpoint_consistency` 的 recipe 对照是同义反复。v0.9 起 `localRecipe.baseUrl` 只由本地端口推导（`http://127.0.0.1:${CIYUAN_LOCAL_PORT:-32080}`），`FACET_CIYUAN_URL` 指向别处时会如实报端点不一致。
+- **只读 TCP 监听探测**：`details.localRecipe.listeners = { http: { host, port, listening }, redis: { host, port, listening } }`，对 127.0.0.1 的 HTTP（默认 32080）与 Redis（默认 6390）端口做 TCP connect 探测；只判断监听态，不发认证、不读 `.env`、不输出密钥。未检测到 recipe 时不探测（listening=null）。
+- **doctor 第 8 项 `local_ports`**：
+  - launchd 运行中但 HTTP 未监听 → `fail`（提示 `facet-local.sh status / logs`，勿重复启动）；
+  - HTTP 未监听且 launchd 未加载 → `fail`（按 recipe 状态执行 `install-service` / `up`）；
+  - HTTP 有监听但 launchd 未加载 → `warn`（可能是手工启动或其他进程占用，核对是否重复实例）；
+  - HTTP 在监听但 Redis 未监听 → `warn`（检查本地 Redis）；
+  - HTTP 与 Redis 均监听且 launchd 已加载 → `pass`。
+- `packs/ciyuan` 升级到 v0.9.0：看板本地部署卡片新增「TCP 端口探测（只读）」行，统一自检卡片展示 8 项；两个技能同步端口探针判读与 9 项 CLI 说明。
+
+## 边界（v0.9）
 
 - 只读观测 + 本地 recipe 元信息自检 + 统一只读自检 doctor + 只读自检直连面（JSON/Markdown）+ 只读 MCP 桥接（5 个工具，operator stdio + `fd-mcp-gateway` 双通道）：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
-- doctor 与 CLI 只读元信息，不读 `.env` 内容，不执行启动/停止/部署动作；`fix` / `actions` 只给命令建议，绝不自动落地。实际部署与重启仍通过本仓 `deploy/facet-local.sh`。
+- doctor 与 CLI 只读元信息，不读 `.env` 内容，不执行启动/停止/部署动作；`fix` / `actions` 只给命令建议，绝不自动落地。本地端口探针只做 127.0.0.1 TCP 监听判断，不发认证、不读 Redis/PG 密码。实际部署与重启仍通过本仓 `deploy/facet-local.sh`。
 - 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json` 或网关注册，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
 - `down` 只停进程和 Redis（若已装 launchd 则先 bootout service），不删除数据库、状态目录或 plist；清理请用 `uninstall-service` 或手动操作 `~/.facet/ciyuan-local` 及逻辑库（避免误删共享 PG）。
