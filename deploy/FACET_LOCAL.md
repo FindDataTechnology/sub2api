@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.4)
+# 萬星词元 · FACET 本地部署 recipe (v0.5)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接）。
 
@@ -88,11 +88,24 @@ curl -sS -H 'content-type: application/json' \
 
 # 注销
 node scripts/ciyuan-gateway-register.mjs --unregister
+
+# 只读核对网关注册态（JSON：registered/enabled/transport/endpoint）
+# 退出码 0=已注册且启用，3=未注册或已停用
+node scripts/ciyuan-gateway-register.mjs --status
 ```
 
 注册的是 stdio 入口 `server/ciyuan-mcp-local.sh`（启动时只从 `~/.facet/ciyuan-local/.env` 读取 `SUB2API_BASE_URL` / `SUB2API_ADMIN_KEY` / `FACET_CIYUAN_URL` 三个键再 exec `server/ciyuan-mcp.js`），所以网关数据库的 `server.env` 不保存明文 key，命令行里也不会出现 key。网关进程与 `fd-mcp-gateway` CLI 需要使用同一套 `FD_GATEWAY_PG_URL` / `PG*` 连接配置。
 
-## 边界（v0.4）
+### 双通道状态与自检（v0.5）
+
+v0.5 起 FACET 的 `/api/infra/ciyuan/summary`（与 `#/infra` 词元层、`packs/ciyuan` 管理看板同源）在 `details.mcpChannels` 中分别报告两条通道的只读检测状态：
+
+- **operator stdio**：读取 FACET broker 环境 `MCP_CONFIG_PATH`（未设时回退当前目录 `mcp.json`）中是否存在 `ciyuan-admin` 条目；状态为 `mounted` / `absent` / `disabled` / `invalid` / `unreadable`。
+- **fd-mcp-gateway**：读取 `FD_GATEWAY_URL`（如 `http://127.0.0.1:7391`）的 `/api/servers`，检查 `ciyuan-admin` 是否已注册且启用；状态为 `registered` / `absent` / `disabled` / `unconfigured` / `unreachable`。未配置 `FD_GATEWAY_URL` 只表示该通道未观测，不影响词元健康与只读管理面。
+- `details.mcpChannels.anyLive` 为 false 且已安装 pack 声明了 `ciyuan-admin` 绑定时，会产生缺口 `ciyuan_mcp_channel_absent`：此时会话不会出现 `ciyuan_*` 工具，技能与看板不得声称通道可用。
+- 对应来源行：`mcp_operator`、`mcp_gateway`；`packs/ciyuan` 从 v0.5 起带 `version: "0.5.0"`，看板展示声明绑定 + 两条通道状态，并保留 Pack Workbench 的实时运行态面板与刷新/打开按钮。
+
+## 边界（v0.5）
 
 - 只读观测 + 只读 MCP 桥接（operator stdio + `fd-mcp-gateway` 双通道）：不调整账号/余额/API Key/分组/语音凭证；写操作在词元工作台（本地 `http://127.0.0.1:32080`）。
 - 词元自带 MCP 仍不启用（不设 `MCP_PUBLIC_URL`）；是否挂载 `ciyuan-admin` 桥接取决于 operator `mcp.json` 或网关注册，未挂载时会话工具面不会出现 `ciyuan_*`，技能与看板不得假装可用。
