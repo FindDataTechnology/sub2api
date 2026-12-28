@@ -160,7 +160,7 @@ v0.9 修复了一个盲点并补上本地实例的真实监听探测：
 v0.10 把统一自检 doctor 接入只读 MCP 桥接，让会话内智能体不依赖 curl 也能直接看到检查表与修复计划：
 
 - **第 6 个只读工具**：`ciyuan_get_doctor({ format?: "json" | "markdown" })`；默认返回 `/api/infra/ciyuan/doctor` 的 JSON（含 `doctor.checks / actions / endpoints / gaps`），传 `markdown` 返回人类可读自检报告。工具是 FACET 自检面的薄封装，单一事实来源，不在 MCP 侧重算。
-- **broker 地址**：读取 `FACET_BROKER_URL`（其次 `FACET_URL`，默认 `http://127.0.0.1:3155`）；需要 FACET broker 可达。broker 不可达或返回非 200 时工具返回明确错误（`Error: FACET doctor 读取失败：HTTP …`），绝不伪造检查结果。
+- **broker 地址**：读取 `FACET_BROKER_URL`（其次 `FACET_URL`，默认 `http://127.0.0.1:3155`）；需要 FACET broker 可达。读取超时预算 15 秒（`FACET doctor 读取超时（15000ms，…）`）；broker 不可达、超时或返回非 200 时工具返回明确错误，绝不伪造检查结果。
 - **凭据降级也可读**：`ciyuan_get_doctor` 与 `ciyuan_get_runtime_status` 不依赖 `SUB2API_ADMIN_KEY`；即使管理只读面降级，仍能返回 FACET 自检结果（健康/端口/recipe 等）。
 - `packs/ciyuan` 升级到 v0.10.0：`allowTools` 增至 6 个；看板 MCP 卡片显示 6 个只读工具（含 `ciyuan_get_doctor`）；`scripts/ciyuan-doctor.mjs` 的 `pack_manifest` 检查要求 manifest 声明 `ciyuan_get_doctor`，网关注册默认描述同步 6 个工具。
 - `deploy/facet-local.sh mcp-json` 的 `envRefsOptional` 增加 `FACET_BROKER_URL`（不落明文 key；缺省走默认 3155）。
