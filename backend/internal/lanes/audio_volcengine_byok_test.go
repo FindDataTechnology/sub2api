@@ -139,7 +139,8 @@ func TestAudioLaneSpeechBYOKVolcengine(t *testing.T) {
 
 	recorded := make(chan *service.OpenAIRecordUsageInput, 1)
 	app := newBYOKTestApp(platform, recorded)
-	adapter := app.adapters[LaneAudio].(*AudioAdapter)
+	adapter, ok := app.adapters[LaneAudio].(*AudioAdapter)
+	require.True(t, ok)
 	adapter.volcBaseURL = volc.URL
 
 	body, _ := json.Marshal(map[string]any{
@@ -161,7 +162,9 @@ func TestAudioLaneSpeechBYOKVolcengine(t *testing.T) {
 	require.NotEmpty(t, gotRequestID)
 	require.Equal(t, "doubao-seed-tts-3.0", gotBody["model_id"])
 	require.Equal(t, "你好，测试语气", gotBody["text"])
-	require.Equal(t, "mp3", gotBody["output_format"].(map[string]any)["format"])
+	outputFormat, ok := gotBody["output_format"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "mp3", outputFormat["format"])
 	settings, ok := gotBody["voice_settings"].(map[string]any)
 	require.True(t, ok)
 	require.InDelta(t, 1.2, settings["speed"], 1e-9)
@@ -198,7 +201,9 @@ func TestAudioLaneSpeechBYOKWorksWithoutPlatformPool(t *testing.T) {
 	app := &Lanes{
 		adapters: map[string]LaneAdapter{LaneAudio: NewAudioAdapter()},
 	}
-	app.adapters[LaneAudio].(*AudioAdapter).volcBaseURL = volc.URL
+	adapter, ok := app.adapters[LaneAudio].(*AudioAdapter)
+	require.True(t, ok)
+	adapter.volcBaseURL = volc.URL
 	recorded := make(chan *service.OpenAIRecordUsageInput, 1)
 	app.Meter = &Meter{recordUsage: func(_ context.Context, input *service.OpenAIRecordUsageInput) error {
 		recorded <- input
