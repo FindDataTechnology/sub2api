@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.12)
+# 萬星词元 · FACET 本地部署 recipe (v0.13)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor + 本地端口探针 + MCP 自检工具 `ciyuan_get_doctor`）。
 
@@ -204,6 +204,15 @@ v0.10 把统一自检 doctor 接入只读 MCP 桥接，让会话内智能体不�
 - **凭据降级也可读**：`ciyuan_get_doctor` 与 `ciyuan_get_runtime_status` 不依赖 `SUB2API_ADMIN_KEY`；即使管理只读面降级，仍能返回 FACET 自检结果（健康/端口/recipe 等）。
 - `packs/ciyuan` 升级到 v0.10.0：`allowTools` 增至 6 个；看板 MCP 卡片显示 6 个只读工具（含 `ciyuan_get_doctor`）；`scripts/ciyuan-doctor.mjs` 的 `pack_manifest` 检查要求 manifest 声明 `ciyuan_get_doctor`，网关注册默认描述同步 6 个工具。
 - `deploy/facet-local.sh mcp-json` 的 `envRefsOptional` 增加 `FACET_BROKER_URL`（不落明文 key；缺省走默认 3155）。
+
+### 跨平台本地 recipe 观测（v0.13）
+
+v0.13（FACET 侧 `facet/ciyuan-observability.js`）让只读观测、doctor 与看板不再写死 macOS launchd：
+
+- **平台分流**：`inspectLocalRecipe({ platform })` 默认读 `process.platform`；Windows（`win32`）下 `service.kind="schtasks"`，通过 `schtasks /Query /TN cloud.finddata.ciyuan-local /FO LIST` 判断登录任务是否注册/运行（running / ready / registered），pid 只读取 `run/server.pid` 中的数字。
+- **随包二进制定位**：Windows 直装写入 `~/.facet/ciyuan-local/deploy.json`（无密钥：`platform/mode/noDocker/sub2apiExe/redisExe/baseUrl/database/redis/service`）。`bin/sub2api.exe` 不在 state/bin 时，观测层只读回退到 `deploy.json.sub2apiExe` 并标 `binary.source="bundled"`，避免误报缺失。
+- **Windows ACL 语义**：`.env` 不再按 POSIX 600 判定，返回 `envFile.mode="ACL"`、`permissionModel="windows-acl"`、`safe=true`；`stateDirMode` 同样为 `ACL`。
+- **平台化修复命令**：doctor 的 `local_recipe` / `local_ports` 在 Windows 上输出「Windows 登录任务」文案与 `node scripts\ciyuan-local-deploy.mjs` 修复命令（不再出现 `facet-local.sh` / `launchctl`）；macOS 行为与文案不变。
 
 ## 边界（v0.10）
 
