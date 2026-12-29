@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.13)
+# 萬星词元 · FACET 本地部署 recipe (v0.13.1)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor + 本地端口探针 + MCP 自检工具 `ciyuan_get_doctor`）。
 
@@ -213,6 +213,19 @@ v0.13（FACET 侧 `facet/ciyuan-observability.js`）让只读观测、doctor 与
 - **随包二进制定位**：Windows 直装写入 `~/.facet/ciyuan-local/deploy.json`（无密钥：`platform/mode/noDocker/sub2apiExe/redisExe/baseUrl/database/redis/service`）。`bin/sub2api.exe` 不在 state/bin 时，观测层只读回退到 `deploy.json.sub2apiExe` 并标 `binary.source="bundled"`，避免误报缺失。
 - **Windows ACL 语义**：`.env` 不再按 POSIX 600 判定，返回 `envFile.mode="ACL"`、`permissionModel="windows-acl"`、`safe=true`；`stateDirMode` 同样为 `ACL`。
 - **平台化修复命令**：doctor 的 `local_recipe` / `local_ports` 在 Windows 上输出「Windows 登录任务」文案与 `node scripts\ciyuan-local-deploy.mjs` 修复命令（不再出现 `facet-local.sh` / `launchctl`）；macOS 行为与文案不变。
+- **端口回填**：未设置 `CIYUAN_LOCAL_PORT` 时，recipe 的 HTTP/Redis/PG 端口从 Windows `deploy.json` 的 `port` / `redis.port` / `database.port` 回填，自定义 `--port`（如 32081）也能正确显示与探测。
+
+### Windows 原生直装实战加固（v0.13.1）
+
+真实 Windows 机器直装（不走 Docker）暴露并修复以下问题：
+
+- **首次迁移超时**：180+ 个顺序迁移在慢盘/共享 PG 上超过默认 60s 会中断为 `record migration ...: driver: bad connection`。Windows 部署环境固定 `SETUP_MIGRATION_TIMEOUT_SECONDS=600`，直启 health 等待提高到 240s。
+- **本地定价缓存回退**：启动时若 `data/model_pricing.json` 不存在会尝试下载 `raw.githubusercontent.com` 的定价文件，在受限网络/慢机上卡住。`prepare-ciyuan-win32.mjs` 现在把 `backend/resources/model-pricing/model_prices_and_context_window.json` 打包为 `resources/ciyuan/win32-x64/model_pricing.json`；部署前把它复制到 `<state>/data/model_pricing.json` 并设 `PRICING_DATA_DIR=<state>/data`（可用 `--pricing-file` / `CIYUAN_PRICING_FILE` 覆盖；`deploy.json` 记录 `pricingFile`）。远端哈希校验转为后台，不阻塞启动。
+- **计划任务托管服务**：验证通过后停掉本次直接拉起的 redis/sub2api，调用 `schtasks /Run /TN cloud.finddata.ciyuan-local` 运行 `--serve` 守护循环并等待 `/health` 恢复（默认 240s 预算）。`--serve` 每轮健康检查失败都会重新确保 Redis 存活并拉起 `sub2api.exe`，因此部署终端/SSH 退出后服务仍在；重复部署也能平滑接管。
+- **慢机 Redis 探活**：Redis AUTH+PING 探活超时放宽到 6s，`--serve` 等待 Redis 就绪预算 60s，避免高负载 Windows 上 Redis 已监听但被判未就绪。
+- **干净退出**：CLI 正常完成改用 `process.exitCode` 并关闭探活响应体，避免 Node 24 Windows 在 `fetch` 连接仍活动时退出触发 `UV_HANDLE_CLOSING` 断言（JSON 已输出但退出码异常）。
+
+实测记录（2026-12-29，真实 Windows 主机）：`--check` exit 0 → 原生直装 reuse 本机 5432 PostgreSQL（role `ciyuan` + db `ciyuan_local`，182 条 migration 已应用）→ 本地 Redis 6390 与随包 `sub2api.exe`（134,798,848 bytes）启动 → 自动生成只读 admin key → 写 `deploy.json` / `run-ciyuan.cmd` / 计划任务 → `service.handoff=true`、`verify.local.ok=true`、exit 0；部署会话断开后重新连接 `/health` 仍为 200、任务 `Running`；重复部署 exit 0 并重新托管；FACET 观测层实机返回 `present · .env ACL · Windows 登录任务 running pid 7592 · 二进制就绪`（`binary.source=bundled`、`listeners.http.port=32081`、`readonly=true`、`secretsRead=false`）。注：该测试主机没有原生 PostgreSQL 服务，测试复用其已在 127.0.0.1:5432 运行的 PostgreSQL 实例；sub2api 与 Redis 均为 Windows 原生进程，未使用 Docker 启动它们。
 
 ## 边界（v0.10）
 
