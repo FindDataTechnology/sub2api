@@ -1,4 +1,4 @@
-# 萬星词元 · FACET 本地部署 recipe (v0.11)
+# 萬星词元 · FACET 本地部署 recipe (v0.12)
 
 `deploy/facet-local.sh` 把本仓库的 sub2api 词元以**原生进程**跑在开发机上，供 FACET 基础层第七层「词元」（`#/infra` + `/api/infra/ciyuan/summary` + `/api/infra/ciyuan/doctor` + `packs/ciyuan` 管理看板 + `ciyuan-admin` 只读 MCP 桥接 + 统一只读自检 doctor + 本地端口探针 + MCP 自检工具 `ciyuan_get_doctor`）。
 
@@ -8,7 +8,7 @@
 - **只生成只读管理凭据**：脚本登录本地管理员、确认部署合规承诺后，创建一个仅含 `dashboard.read` / `groups.read` / `ops.read` 全站只读权限与全分组/全类型 `accounts.read` 资源规则的 scoped admin key；不含写权限与 `full_access`。
 - **写面仍归词元工作台**：FACET 只读投影 + FACET 侧只读 MCP 桥接（`server/ciyuan-mcp.js`，6 个只读工具），不代理写操作。
 
-## 一键直接部署（v0.11，推荐）
+## 一键直接部署（v0.12，推荐）
 
 FACET 用户不需要手工克隆本仓库或逐条执行下面的 recipe 命令。在 FACET 仓库（或 `~/.facet/runtime/current`）运行：
 
@@ -22,6 +22,31 @@ node scripts/ciyuan-local-deploy.mjs --json    # 机器可读输出
 它面向没有本地 sub2api 仓库的用户：优先使用 `--repo` / `CIYUAN_SUBD2API_REPO` / 同级 `../sub2api`，都没有时自动从公开仓 `https://github.com/FindDataTechnology/sub2api.git` 克隆（无 git 回退 codeload tarball）到 `~/.facet/ciyuan-local/src`。macOS 缺 `psql` / `redis-server` / `go` 时默认尝试 Homebrew 补装并启动 `postgresql@17`（`--no-install-deps` 可关闭）；部署成功后自动写 `~/.facet/mcp.json` 的 `ciyuan-admin` 条目、`~/.facet/ciyuan-local/facet-env.sh`，以及 macOS `cloud.finddata.facet-broker.plist` 的环境并重启 broker。脚本不输出密钥，日志中的 `SUB2API_ADMIN_KEY=...` 会打码。
 
 非 macOS launchd 的 FACET 部署方式仍可用下方手工 recipe 与 `facet-env` / `mcp-json` 接入。
+
+### Windows 原生直装（v0.12，无 Docker）
+
+Windows 用户不安装 Docker，也不用 WSL。FACET Windows 安装包通过 `scripts/prepare-ciyuan-win32.mjs` 预置依赖到 `resources/ciyuan/win32-x64/`：
+
+- `sub2api.exe`：交叉编译的 Windows amd64 二进制（`-tags embed`，内嵌词元工作台前端）。
+- `redis/redis-server.exe`：`redis-windows/redis-windows` 8.12.2 msys2 构建（支持 `GETDEL` 等 Redis 6.2+ 命令；固定 sha256 校验）。
+
+在 Windows 的 FACET 仓库/运行时目录执行：
+
+```powershell
+node scripts\ciyuan-local-deploy.mjs --check   # 预检：sub2api.exe / redis-server.exe / 本机 PostgreSQL 配置
+node scripts\ciyuan-local-deploy.mjs           # 原生直装：建库/Redis/启动/只读 key/接入 FACET/登录计划任务/自检
+node scripts\ciyuan-local-deploy.mjs --serve   # 登录计划任务 cloud.finddata.ciyuan-local 使用的守护入口
+node scripts\ciyuan-local-deploy.mjs --json    # 机器可读结果（密钥已打码）
+```
+
+行为：
+
+- **复用本机唯一 PostgreSQL 5432 实例**：不新建实例，用 Node `pg` 幂等创建/更新 role `ciyuan` 与 database `ciyuan_local`（逻辑隔离）；admin 连接取 `--pg-admin-url`、`PLATFORM_PG_URI` / `FACET_PG_URI` / `LOCAL_PG_ADMIN_URI` / `PG_URL`，或 Windows FACET `settings.json` 同名键；不依赖 `psql.exe`。
+- **Redis 6390**：以 `--requirepass` 启动随包 `redis-server.exe`，数据/日志/pid 在 `%USERPROFILE%\.facet\ciyuan-local`。
+- **词元 HTTP 32080**：状态目录 `%USERPROFILE%\.facet\ciyuan-local`（`.env` 随机 JWT/Redis/DB 密钥；`facet-env.ps1` 含接入变量与只读 key）。
+- **自启**：当前用户登录计划任务 `cloud.finddata.ciyuan-local`（`schtasks /SC ONLOGON /RL LIMITED`）运行 `node scripts\ciyuan-local-deploy.mjs --serve`。
+- **接入 FACET**：写 `%USERPROFILE%\.facet\mcp.json` 的 `ciyuan-admin` 条目；写 Windows FACET `settings.json` 的 `FACET_CIYUAN_URL` / `FACET_CIYUAN_WORKBENCH_URL` / `SUB2API_BASE_URL` / `SUB2API_ADMIN_KEY` / `FACET_BROKER_URL`（写前备份 `.pre-ciyuan-deploy.bak`；`lib/settings-keys.js` 已透传，重启 FACET 生效）。输出与日志不打印密钥。
+- 缺二进制或 PG 配置时 `--check` 以退出码 3 列出缺口，不会假装已部署。
 
 ## 用法
 
